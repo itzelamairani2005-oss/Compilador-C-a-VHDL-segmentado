@@ -1,0 +1,2207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compilador C a VHDL segmentado</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: cuaderno de laboratorio claro y ordenado; tono de clase práctica, sin ruido.
+   IDEA: hoja de trabajo en dos pasos: escribir y compilar → ver el pipeline del procesador del zip moverse ciclo a ciclo.
+   PICTURE: el camino de datos IF·ID·EX·MEM·WB con sus registros de segmentación, coloreado por etapa.
+   COLOUR+TYPE: papel #f5f7fb, tinta #1e293b, acento índigo #4f46e5; tipos R azul, I verde, L ámbar, S fucsia, B naranja; Manrope + JetBrains Mono.
+   LAYOUT: barra superior con dos vistas; la vista de código en rejilla, la del camino de datos a lo ancho. */
+:root{color-scheme:light;--bg:#f5f7fb;--card:#fff;--ln:#e2e8f0;--ln2:#cbd5e1;--ink:#1e293b;--mut:#64748b;--soft:#f1f5f9;--acc:#4f46e5;--acc2:#eef2ff;
+--ok:#15803d;--err:#b91c1c;--warn:#a16207;--R:#2563eb;--I:#059669;--L:#d97706;--S:#c026d3;--B:#ea580c;--FW:#7c3aed;--HZ:#dc2626;--F:#475569;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+button,select,textarea,input{font:inherit;color:inherit}
+button{background:#fff;border:1px solid var(--ln2);border-radius:10px;padding:8px 14px;min-height:40px;cursor:pointer;font-weight:600}
+button:hover{border-color:var(--acc);color:var(--acc)}button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #a5b4fc;outline-offset:1px}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff}.pri:hover{background:#4338ca;color:#fff}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--ln);display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;padding:10px max(3vw,16px)}
+.brand{display:flex;align-items:center;gap:12px}.brand svg{flex:none}
+.brand b{font-size:17px;font-weight:800;letter-spacing:-.2px;display:block;line-height:1.2}.brand span{font-size:13px;color:var(--mut)}
+.nav{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:12px}
+.nav a{padding:8px 16px;border-radius:9px;text-decoration:none;color:var(--mut);font-weight:700;font-size:14px;display:flex;gap:8px;align-items:center;min-height:38px}
+.nav a i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e2e8f0;font-size:12px}
+.nav a[aria-current=page]{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0f172a1f}.nav a[aria-current=page] i{background:var(--acc);color:#fff}
+.top .sp{flex:1}
+@media(max-width:700px){.top{position:static}}
+.nav a{white-space:nowrap}@media(max-width:600px){.nav{width:100%;overflow-x:auto}.nav a{padding:6px 10px;font-size:13px;flex:1;justify-content:center}}
+.helpb{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:6px 14px 6px 8px;background:var(--acc2);border-color:#c7d2fe;color:#3730a3}
+.helpb span{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#fff;font-weight:800;animation:pulse 2.4s ease-in-out 3}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #6366f155}50%{box-shadow:0 0 0 7px #6366f100}}
+.view{padding:20px max(3vw,16px) 40px;max-width:1500px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;box-shadow:0 1px 2px #0f172a0a;overflow:hidden;display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:11px 16px;border-bottom:1px solid var(--ln);font-size:13.5px;color:var(--mut)}
+.hd h2{font-size:15px;margin:0;color:var(--ink);font-weight:800}.hd .sp{flex:1}.hd button{min-height:34px;padding:5px 12px;font-size:13px}
+.seg{display:inline-flex;background:var(--soft);border-radius:9px;padding:3px}.seg button{border:0;background:transparent;min-height:30px;padding:4px 12px;font-size:13px;border-radius:7px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 2px #0f172a26}
+</style>
+<header class="top">
+  <div class="brand">
+    <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="10" fill="#4f46e5"/><g fill="#fff"><rect x="6" y="11" width="5" height="16" rx="1.5" opacity=".55"/><rect x="13" y="11" width="5" height="16" rx="1.5" opacity=".7"/><rect x="20" y="11" width="5" height="16" rx="1.5" opacity=".85"/><rect x="27" y="11" width="5" height="16" rx="1.5"/></g></svg>
+    <div><b>Compilador C → VHDL</b><span>procesador segmentado</span></div>
+  </div>
+  <nav class="nav" aria-label="Vistas">
+    <a href="#compilador" id="navC" aria-current="page"><i>1</i>Código y VHDL</a>
+    <a href="#camino-datos" id="navD"><i>2</i>Camino de datos</a>
+    <a href="#emulador" id="navE"><i>3</i>Emulador</a>
+  </nav>
+  <span class="sp"></span>
+  <button class="helpb" id="helpBtn" aria-haspopup="dialog"><span aria-hidden="true">?</span> Ayuda</button>
+  <div class="seg" role="group" aria-label="Arquitectura" id="isa">
+    <button data-isa="rv" aria-pressed="true">RISC-V</button><button data-isa="mips" aria-pressed="false">MIPS</button><button data-isa="arm" aria-pressed="false">ARM</button>
+  </div>
+</header>
+
+<style>
+.g1{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:18px;margin-top:18px}
+@media(max-width:1000px){.g1,.g2{grid-template-columns:minmax(0,1fr)}}
+.ed{display:grid;grid-template-columns:46px minmax(0,1fr);font:14px/22px var(--mono);height:250px;background:#fbfcfe}
+.gut{padding:12px 10px 12px 0;text-align:right;color:#94a3b8;overflow:hidden;user-select:none;border-right:1px solid var(--ln);background:#f8fafc}
+.gut div.bad{color:#fff;background:var(--err);border-radius:0 4px 4px 0}.gut div.wr{color:var(--warn);font-weight:600}
+#src{border:0;resize:none;background:transparent;padding:12px 14px;outline:none;white-space:pre;overflow:auto;tab-size:2;caret-color:var(--acc);color:#0f172a}
+.st{padding:12px 16px;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:8px}
+.msg{font-size:14px;border-radius:10px;padding:10px 12px;line-height:1.5}.msg b{font-weight:800}
+.msg.e{background:#fef2f2;border:1px solid #fecaca;color:#7f1d1d}.msg.ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d}.msg.w{background:#fffbeb;border:1px solid #fde68a;color:#713f12;font-size:13.5px}
+.msg code{font-family:var(--mono);font-size:13px;background:#ffffff99;padding:0 4px;border-radius:4px}
+.cta{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;border-top:1px solid var(--ln);background:linear-gradient(90deg,#eef2ff,#fff)}
+.cta p{margin:0;font-size:13.5px;color:var(--mut);flex:1 1 220px}
+.exl{padding:6px 10px 12px;overflow:auto;max-height:398px}
+.exl h3{font-size:12.5px;margin:12px 6px 6px;color:var(--mut);font-weight:700;display:flex;align-items:center;gap:8px}
+.exl h3::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ok)}.exl h3.no::before{background:var(--err)}
+.exl button{display:block;width:100%;text-align:left;border:1px solid transparent;background:transparent;border-radius:9px;padding:7px 10px;min-height:0;font-weight:600;font-size:14px}
+.exl button small{display:block;font-weight:500;color:var(--mut);font-size:12.5px;line-height:1.35}
+.exl button:hover{background:var(--acc2);border-color:#c7d2fe;color:var(--ink)}
+</style>
+<main>
+<section class="view" id="vC">
+  <div class="g1">
+    <section class="card" aria-label="Código C">
+      <div class="hd"><h2>main.c</h2><span id="lines"></span><span class="sp"></span><button id="one">Convertir a one-liner</button><button id="fmt">Expandir</button></div>
+      <div class="ed"><div class="gut" id="gut"></div><textarea id="src" spellcheck="false" aria-label="Código C de entrada"></textarea></div>
+      <div class="st" id="msgs"></div>
+      <div class="cta"><p id="ctaTxt">El programa compilado se ejecuta ciclo a ciclo en el pipeline del procesador.</p><a class="pri" href="#camino-datos" id="goD" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px;border-radius:10px;padding:9px 16px;font-weight:700;background:var(--acc);color:#fff">Ver camino de datos →</a></div>
+    </section>
+    <section class="card" aria-label="Ejemplos">
+      <div class="hd"><h2>Ejemplos</h2><span>toca uno para cargarlo</span></div>
+      <div class="exl" id="exl"></div>
+    </section>
+  </div>
+
+<style>
+.lst{font:13px/21px var(--mono);overflow:auto;max-height:380px;padding:6px 0}
+.lst .r{display:grid;grid-template-columns:44px minmax(0,1fr);padding:0 12px;cursor:pointer;white-space:pre}
+.lst .r:hover{background:#f8fafc}.lst .r.cur{background:#eef2ff;box-shadow:inset 3px 0 0 var(--acc)}
+.lst .a{color:#94a3b8}.lst .lb{color:#7c3aed;padding:0 12px;white-space:pre;font-weight:600}.lst .cm{color:#94a3b8}
+.ty{display:inline-block;width:16px;text-align:center;border-radius:4px;font-size:11px;margin-right:7px;color:#fff;font-weight:700}
+.hx .r{grid-template-columns:44px 86px minmax(0,1fr)}.hx .hex{color:#b45309;font-weight:500}.bits{display:flex;gap:3px}.bits i{font-style:normal}
+.empty{padding:18px;color:var(--mut);font-size:14px}
+pre.v{margin:0;font:12.5px/19px var(--mono);padding:12px 16px;max-height:460px;overflow:auto;background:#fbfcfe;color:#1e293b}
+.k{color:#c2410c;font-weight:600}.s{color:#0369a1}.c{color:#94a3b8}.t{color:#7c3aed}
+.dl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.dl .note{font-size:12.5px;color:var(--mut)}
+</style>
+  <div class="g2">
+    <section class="card" aria-label="Ensamblador"><div class="hd"><h2>Ensamblador</h2><span id="asmIsa"></span><span class="sp"></span><span class="seg" id="am"><button data-a="l" aria-pressed="true">listado</button><button data-a="e" aria-pressed="false">archivo para emulador</button></span></div><div class="lst" id="asm"></div><pre class="v" id="asmExp" hidden style="max-height:380px"></pre><div class="hd" id="asmFoot" style="border-top:1px solid var(--ln);border-bottom:0"><span id="asmN"></span><span class="sp"></span><a href="#emulador" style="text-decoration:none"><button tabindex="-1" class="pri">▶ Ejecutar en el emulador</button></a><button id="dlAsm">Descargar archivo</button></div></section>
+    <section class="card" aria-label="Hexadecimal y binario"><div class="hd"><h2>Hex / binario</h2><span class="sp"></span><span class="seg" id="hxm"><button data-m="b" aria-pressed="true">campos</button><button data-m="h" aria-pressed="false">solo hex</button></span></div><div class="lst hx" id="hex"></div></section>
+  </div>
+<style>
+.vf{padding:6px 16px 14px}.vf table{width:100%;border-collapse:collapse;font-size:14px}
+.vf th{font-size:12.5px;color:var(--mut);text-align:left;font-weight:700;padding:8px 8px;border-bottom:1px solid var(--ln)}
+.vf td{padding:9px 8px;border-bottom:1px solid var(--ln)}.vf td.n{text-align:right;font-family:var(--mono);font-size:13px;white-space:nowrap}
+.vf .bd{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.vf .y{background:#dcfce7;color:#166534}.vf .x{background:#fee2e2;color:#991b1b}.vf .r{background:#eef2ff;color:#3730a3}
+.vf tr{animation:rowin .45s ease both}.vf tr:nth-child(2){animation-delay:.08s}.vf tr:nth-child(3){animation-delay:.16s}.vf tr:nth-child(4){animation-delay:.24s}.vf tr:nth-child(5){animation-delay:.32s}
+@keyframes rowin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.vf p{margin:10px 0 0;font-size:13px;color:var(--mut)}.vfh{display:flex;align-items:center;gap:10px}
+.big{font-size:13.5px;font-weight:800;border-radius:999px;padding:4px 12px}
+</style>
+  <section class="card" aria-label="Verificación" style="margin-top:18px">
+    <div class="hd"><h2>Verificación cruzada</h2><span>el mismo programa se ejecuta en cinco modelos independientes</span><span class="sp"></span><span id="vfAll"></span></div>
+    <div class="vf" id="vf"></div>
+  </section>
+  <section class="card" aria-label="VHDL" style="margin-top:18px">
+    <div class="hd"><h2>VHDL</h2><span class="seg" id="vt"><button data-v="rom" aria-pressed="true">ROM</button><button data-v="tb" aria-pressed="false">Testbench</button></span><code id="vname" style="font-family:var(--mono);font-size:12.5px"></code><span class="sp"></span>
+      <div class="dl"><button id="copy">Copiar</button><button id="dl1">Descargar este .vhd</button><button id="dlAll" class="pri">Descargar todo (.zip)</button></div></div>
+    <div id="dlMsg" class="note" style="padding:0 16px;font-size:12.5px;color:var(--mut)"></div>
+    <pre class="v" id="vhdl"></pre>
+  </section>
+</section>
+
+<style>
+#vD[hidden],#vC[hidden]{display:none}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px}
+.bar .cy{font:600 14px var(--mono);color:var(--ink);background:#fff;border:1px solid var(--ln);border-radius:10px;padding:8px 12px}
+.bar input[type=range]{accent-color:var(--acc);width:120px}
+.bar .run{background:#16a34a;border-color:#16a34a;color:#fff}.bar .run.p{background:#ca8a04;border-color:#ca8a04}
+.stats{display:flex;flex-wrap:wrap;gap:8px}.stats span{background:#fff;border:1px solid var(--ln);border-radius:20px;padding:4px 12px;font-size:13px;color:var(--mut);white-space:nowrap}.stats b{color:var(--ink)}
+.fig{background:#fff;padding:6px 8px;overflow-x:auto}#svg{display:block;width:100%;min-width:900px;height:auto}
+#svg .blk rect,#svg .blk path.g{fill:#f8fafc;stroke:#94a3b8;stroke-width:1.2;transition:fill .2s,stroke .2s}
+#svg .blk text{fill:#64748b;font:9.5px var(--mono)}#svg .blk text.nm{fill:#334155;font:700 10.5px Manrope,sans-serif}#svg .blk text.u{fill:#6366f1;font:600 9px var(--mono)}
+#svg .blk.on rect{fill:#fff;stroke:var(--c,#475569);stroke-width:2}#svg .blk.on text.nm{fill:#0f172a}
+#svg .w{fill:none;stroke:#d5dce6;stroke-width:2;stroke-linejoin:round;transition:stroke .15s}
+#svg .w.ctl{stroke-width:1.3;stroke-dasharray:4 3}
+#svg .w.on{stroke:var(--c);stroke-width:3}#svg .w.ctl.on{stroke-width:2}
+#svg .w.on.flow{stroke-dasharray:9 5;animation:flow .9s linear infinite}@keyframes flow{to{stroke-dashoffset:-28}}
+#svg .pipe rect{fill:#e0e7ff;stroke:#818cf8}#svg .pipe text{fill:#3730a3;font:800 11px Manrope,sans-serif}
+#svg .pipe.stl rect{fill:#fee2e2;stroke:var(--HZ)}#svg .pipe.fl rect{fill:#ffedd5;stroke:var(--B)}
+#svg .band{fill:#f8fafc}#svg .sh{font:800 13px Manrope,sans-serif;fill:#0f172a}#svg .si{font:600 10.5px var(--mono)}
+#svg .val{fill:#0f172a;font:600 10px var(--mono);paint-order:stroke;stroke:#fff;stroke-width:3px}
+#svg .lbl{fill:#94a3b8;font:9px var(--mono)}
+.leg{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 16px;font-size:13px;color:var(--mut);border-top:1px solid var(--ln)}
+.leg i{display:inline-block;width:20px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}
+@media(max-width:800px){.stages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sc{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:10px 12px;border-top:4px solid var(--c,#cbd5e1)}
+.sc h4{margin:0;font-size:12.5px;color:var(--mut);font-weight:700}.sc div{font:600 13.5px var(--mono);color:var(--ink);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sc p{margin:4px 0 0;font-size:12.5px;color:var(--mut);line-height:1.35}
+.sc .tag{display:inline-block;font:700 11px Manrope,system-ui,sans-serif;color:#fff;border-radius:5px;padding:1px 6px;margin-left:4px}
+.g3{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px}@media(max-width:1000px){.g3{grid-template-columns:minmax(0,1fr)}}
+.tl{overflow:auto;padding:8px 12px 12px}.tl table{border-collapse:separate;border-spacing:2px;font:12px var(--mono)}
+.tl th{color:var(--mut);font-weight:600;padding:2px 4px;text-align:center}.tl th.in{text-align:left;white-space:nowrap;padding-right:10px;color:var(--ink);font-weight:500}
+.tl td{width:38px;height:24px;text-align:center;border-radius:5px;font-weight:700;font-size:11px;color:#fff}
+.tl td.e{background:transparent}.tl td.now{outline:2px solid var(--acc);outline-offset:-1px}.tl th.now{color:var(--acc)}
+.rgw{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0}.rgw>div{padding:10px 14px}.rgw>div+div{border-left:1px solid var(--ln)}
+.rgw h3{margin:0 0 6px;font-size:12.5px;color:var(--mut)}
+.rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:2px 10px;font:12.5px/20px var(--mono)}
+.rg div{display:flex;justify-content:space-between;gap:6px;padding:0 5px;border-radius:4px}.rg div.ch{background:#fef3c7}.rg em{font-style:normal;color:var(--mut)}
+@media(max-width:520px){.rgw{grid-template-columns:minmax(0,1fr)}.rgw>div+div{border-left:0;border-top:1px solid var(--ln)}}
+</style>
+<section class="view" id="vD" hidden>
+  <div class="bar">
+    <a href="#compilador" style="text-decoration:none"><button tabindex="-1">← Volver al código</button></a>
+    <button id="bRst" aria-label="Reiniciar" title="Reiniciar (Inicio)">⏮</button>
+    <button id="bPrev" aria-label="Ciclo anterior" title="Ciclo anterior (←)">◀</button>
+    <button id="bNext" aria-label="Siguiente ciclo" title="Siguiente ciclo (→)">▶</button>
+    <button id="bRun" class="run">Ejecutar</button>
+    <button id="bEnd" aria-label="Ir al final" title="Ir al final">⏭</button>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut)">velocidad <input type="range" id="spd" min="1" max="25" value="5"></label>
+    <span class="cy" id="cyc">—</span>
+    <div class="stats" id="stats"></div>
+  </div>
+  <section class="card" aria-label="Camino de datos segmentado">
+    <div class="hd"><h2>Camino de datos · TOP_1 del proyecto</h2><span>IF → ID → EX → MEM → WB con detección de riesgos y adelantamiento</span><span class="sp"></span><span id="dpNote"></span></div>
+    <figure class="fig" style="margin:0"><svg id="svg" viewBox="0 0 1500 790" role="img" aria-label="Camino de datos del procesador segmentado con las rutas activas de cada etapa"></svg></figure>
+    <div class="leg"><span><i style="background:var(--R)"></i>R</span><span><i style="background:var(--I)"></i>I</span><span><i style="background:var(--L)"></i>L (lw)</span><span><i style="background:var(--S)"></i>S (sw)</span><span><i style="background:var(--B)"></i>B (beq/bne)</span><span><i style="background:var(--FW)"></i>adelantamiento</span><span><i style="background:var(--HZ)"></i>stall / flush</span><span><i style="background:var(--F)"></i>búsqueda</span></div>
+  </section>
+  <div class="stages" id="stg"></div>
+  <div class="g3">
+    <section class="card"><div class="hd"><h2>Diagrama de tiempos del pipeline</h2><span>ventana alrededor del ciclo actual</span></div><div class="tl" id="tl"></div></section>
+    <section class="card"><div class="hd"><h2>Estado</h2><span>al terminar el ciclo</span></div><div class="rgw"><div><h3>Registros</h3><div class="rg" id="regs"></div></div><div><h3>Memoria de datos</h3><div class="rg" id="mem"></div></div></div></section>
+  </div>
+</section>
+<style>
+#vE[hidden]{display:none}
+.emi{display:flex;gap:12px;align-items:flex-start;background:linear-gradient(90deg,#eef2ff,#fff);border:1px solid #c7d2fe;border-radius:14px;padding:12px 16px;margin-bottom:14px;font-size:14px}
+.emi b{display:block;font-size:15px}.emi svg{flex:none}
+.eg{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px}@media(max-width:1000px){.eg{grid-template-columns:minmax(0,1fr)}}
+#emL .r{grid-template-columns:22px 44px minmax(0,1fr)}#emL .bp{color:transparent;font-size:12px;text-align:center}#emL .r:hover .bp{color:#fca5a5}#emL .r.brk .bp{color:var(--err)}
+#emL .r.pc{background:#fef3c7;box-shadow:inset 3px 0 0 #d97706}#emL .r.pc .a{color:#92400e;font-weight:700}
+.con{background:#0f172a;color:#e2e8f0;font:13px/1.6 var(--mono);padding:12px 14px;min-height:120px;max-height:220px;overflow:auto;white-space:pre-wrap}
+.con .g{color:#86efac}.con .y{color:#fde68a}.con .rr{color:#fca5a5}.con .m{color:#94a3b8}
+.rgx{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 10px;font:12.5px/21px var(--mono);padding:10px 14px}
+.rgx div{display:flex;justify-content:space-between;gap:6px;padding:0 6px;border-radius:5px}.rgx div.z{color:#94a3b8}.rgx div.ch{background:#fef3c7;color:#0f172a;animation:flash .5s}.rgx em{font-style:normal;color:var(--acc);font-family:Manrope,system-ui,sans-serif;font-size:11.5px;font-weight:700}
+@keyframes flash{from{background:#fbbf24}}
+.flg{display:flex;gap:6px;padding:0 14px 10px}.flg span{font:700 12px var(--mono);border-radius:6px;padding:2px 8px;background:var(--soft);color:var(--mut)}.flg span.on{background:var(--acc);color:#fff}
+</style>
+<section class="view" id="vE" hidden>
+  <div class="emi"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#4f46e5"/><path d="M12 10l12 7-12 7z" fill="#fff"/></svg><div><b>Emulador integrado: ejecuta RISC-V, MIPS o ARM sin instalar nada</b>Funciona como MARS, RARS o QEMU: lee las palabras hexadecimales que generó el compilador, las ejecuta una por una y muestra registros, memoria y la salida. Elige la arquitectura arriba a la derecha. Toca a la izquierda de una línea para poner un punto de ruptura.</div></div>
+  <div class="bar">
+    <a href="#compilador" style="text-decoration:none"><button tabindex="-1">← Volver al código</button></a>
+    <button id="eRst" aria-label="Reiniciar" title="Reiniciar">⏮</button>
+    <button id="ePrev" aria-label="Paso atrás" title="Paso atrás">◀</button>
+    <button id="eNext" aria-label="Un paso" title="Un paso (→)">▶</button>
+    <button id="eRun" class="run">Ejecutar</button>
+    <button id="eEnd" aria-label="Hasta el final" title="Ejecutar hasta el final">⏭</button>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut)">velocidad <input type="range" id="eSpd" min="1" max="40" value="8"></label>
+    <span class="cy" id="eCy">—</span>
+  </div>
+  <div class="eg">
+    <section class="card"><div class="hd"><h2>Programa</h2><span id="eIsa"></span><span class="sp"></span><span id="eN"></span></div><div class="lst" id="emL" style="max-height:520px"></div></section>
+    <div class="col">
+      <section class="card"><div class="hd"><h2>Consola</h2><span>salida del programa</span><span class="sp"></span><span id="eSt"></span></div><div class="con" id="eCon"></div></section>
+      <section class="card"><div class="hd"><h2>Registros</h2><span id="eRegN"></span></div><div class="rgx" id="eReg"></div><div class="flg" id="eFlg"></div></section>
+      <section class="card"><div class="hd"><h2>Memoria de datos</h2><span id="eMemN"></span></div><div class="rgx" id="eMem"></div></section>
+    </div>
+  </div>
+</section>
+</main>
+
+<style>
+.ov{position:fixed;inset:0;background:#0f172a73;backdrop-filter:blur(3px);z-index:50;display:grid;place-items:center;padding:16px;animation:fade .2s ease}
+.ov[hidden]{display:none}@keyframes fade{from{opacity:0}}
+.dlg{background:#fff;border-radius:18px;box-shadow:0 30px 80px #0f172a59;width:min(880px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden;animation:pop .28s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes pop{from{transform:translateY(14px) scale(.97);opacity:0}}
+.dh{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--ln)}.dh h2{margin:0;font-size:18px;font-weight:800}.dh .sp{flex:1}
+.x{width:40px;height:40px;min-height:40px;padding:0;border-radius:50%;font-size:18px}
+.db{padding:18px 22px;overflow:auto;flex:1}.df{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--ln);flex-wrap:wrap}
+.dots{display:flex;gap:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#cbd5e1;transition:all .25s}.dots i.on{background:var(--acc);width:24px;border-radius:5px}
+.pg{display:none}.pg.on{display:block;animation:slide .35s ease}@keyframes slide{from{opacity:0;transform:translateX(18px)}}
+.pg h3{font-size:22px;margin:0 0 6px;font-weight:800;letter-spacing:-.3px}.pg p.lead{margin:0 0 14px;color:var(--mut)}
+/* flujo animado */
+.flow{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:8px 0 18px;position:relative}
+.fx{background:#fff;border:2px solid var(--ln);border-radius:12px;padding:10px 14px;text-align:center;min-width:110px;animation:lit 5s infinite}
+.fx b{display:block;font-size:15px}.fx small{color:var(--mut);font-size:12px}
+.fx:nth-child(3){animation-delay:1s}.fx:nth-child(5){animation-delay:2s}.fx:nth-child(7){animation-delay:3s}
+@keyframes lit{0%,15%{border-color:var(--acc);box-shadow:0 0 0 5px #6366f126;transform:translateY(-3px)}25%,100%{border-color:var(--ln);box-shadow:none;transform:none}}
+.ar{color:var(--acc);font-weight:800;animation:nud 1s ease-in-out infinite alternate}@keyframes nud{to{transform:translateX(4px)}}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.feat div{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:14px}.feat b{display:block}
+/* limitaciones: tarjetas que se voltean */
+.lims{columns:3 220px;column-gap:10px}
+.lim{display:block;width:100%;break-inside:avoid;margin:0 0 10px;text-align:left;font-weight:500;background:#fff;border:1.5px solid var(--ln);border-radius:12px;padding:12px 14px;min-height:0;animation:rowin .4s ease both;transition:border-color .2s,box-shadow .2s}
+.lim:hover{border-color:#a5b4fc;color:inherit}.lim[aria-expanded=true]{border-color:var(--acc);box-shadow:0 0 0 4px #6366f11f}
+.lim .t{display:flex;align-items:flex-start;gap:8px;font-size:14.5px;font-weight:800;color:var(--ink);line-height:1.3}
+.lim .t i{margin-left:auto;font-style:normal;flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--soft);color:var(--acc);font-size:14px;transition:transform .3s}
+.lim[aria-expanded=true] .t i{transform:rotate(45deg);background:var(--acc);color:#fff}
+.lim .d{display:block;font-size:13px;color:var(--mut);margin-top:4px;line-height:1.4}
+.lim .xw{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s ease}.lim[aria-expanded=true] .xw{grid-template-rows:1fr}
+.lim .xi{overflow:hidden}.lim .ex{display:block;margin-top:10px;background:#0f172a;border-radius:9px;padding:9px 11px;font-size:12.5px;line-height:1.45}
+.lim .ex code{display:block;font-family:var(--mono);color:#fca5a5;white-space:pre-wrap;word-break:break-word}.lim .ex em{display:block;font-style:normal;color:#86efac;margin-top:4px}
+.lim:nth-child(2){animation-delay:.04s}.lim:nth-child(3){animation-delay:.08s}.lim:nth-child(4){animation-delay:.12s}.lim:nth-child(5){animation-delay:.16s}.lim:nth-child(6){animation-delay:.2s}.lim:nth-child(7){animation-delay:.24s}.lim:nth-child(8){animation-delay:.28s}.lim:nth-child(9){animation-delay:.32s}.lim:nth-child(10){animation-delay:.36s}
+/* manual: demo animada */
+.man{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.2fr);gap:16px}@media(max-width:700px){.man{grid-template-columns:minmax(0,1fr)}}
+.stp{display:flex;flex-direction:column;gap:6px}.stp button{text-align:left;display:flex;gap:10px;align-items:flex-start;font-weight:600;padding:10px 12px;border-radius:12px;min-height:0}
+.stp button i{font-style:normal;flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#e2e8f0;font-size:13px}
+.stp button small{display:block;color:var(--mut);font-weight:500;font-size:12.5px}
+.stp button[aria-pressed=true]{border-color:var(--acc);background:var(--acc2)}.stp button[aria-pressed=true] i{background:var(--acc);color:#fff}
+.man .win{min-height:250px}@media(max-width:700px){.man .win{order:-1}}
+.stp .bar{height:3px;background:#e2e8f0;border-radius:2px;overflow:hidden;margin-top:6px}.stp .bar u{display:block;height:100%;width:0;background:var(--acc)}
+.win{border:1px solid var(--ln);border-radius:12px;overflow:hidden;background:#fbfcfe;min-height:250px;box-shadow:0 8px 24px #0f172a14}
+.win .tb{display:flex;gap:6px;align-items:center;padding:8px 10px;background:#f1f5f9;border-bottom:1px solid var(--ln);font-size:12px;color:var(--mut)}.win .tb i{width:10px;height:10px;border-radius:50%;background:#cbd5e1}
+.scr{padding:12px;font:12.5px/20px var(--mono);position:relative;min-height:210px}
+.typ{white-space:pre;overflow:hidden;border-right:2px solid var(--acc);width:0;animation:type 2.6s steps(34) .3s forwards, caret .8s step-end infinite}
+@keyframes type{to{width:34ch}}@keyframes caret{50%{border-color:transparent}}
+.pill{display:inline-block;border-radius:8px;padding:5px 10px;font:700 12px Manrope,system-ui,sans-serif;color:#fff;background:var(--acc)}
+.cur{position:absolute;width:18px;height:18px;animation:mv 2.8s ease-in-out infinite}.cur svg{display:block}
+@keyframes mv{0%{transform:translate(20px,150px)}55%,80%{transform:translate(var(--tx),var(--ty))}100%{transform:translate(var(--tx),var(--ty))}}
+.clk{animation:clk 2.8s infinite}@keyframes clk{0%,55%{transform:none}62%{transform:scale(.92);filter:brightness(1.2)}70%,100%{transform:none}}
+.mini{display:grid;grid-template-columns:110px repeat(7,26px);gap:3px;align-items:center;font-size:11px}.mini span{height:20px;border-radius:4px;display:grid;place-items:center;color:#fff;font:700 9px Manrope,system-ui,sans-serif;opacity:0;animation:popin .3s forwards}
+@keyframes popin{to{opacity:1}}
+.ok1{display:flex;gap:8px;align-items:center;background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d;border-radius:8px;padding:6px 10px;font:600 12.5px Manrope,system-ui,sans-serif;opacity:0;animation:popin .4s 1.2s forwards}
+/* ayuda */
+.tabs{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:12px;margin-bottom:16px;flex-wrap:wrap}.tabs button{border:0;background:transparent;border-radius:9px;min-height:36px;color:var(--mut)}
+.tabs button[aria-selected=true]{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0f172a1f}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.tools button{border-radius:999px}.tools button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.path{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}.path span{background:#fff;border:1px solid var(--ln2);border-radius:8px;padding:4px 10px;font:600 12.5px Manrope,system-ui,sans-serif;opacity:0;animation:popin .3s forwards}
+.path span.last{background:var(--acc);border-color:var(--acc);color:#fff}.path em{color:var(--mut);font-style:normal;opacity:0;animation:popin .3s forwards}
+.files{font:13px/1.9 var(--mono)}.files div{cursor:pointer;border-radius:6px;padding:0 8px;opacity:0;animation:rowin .35s forwards}.files div:hover,.files div.on{background:var(--acc2)}
+.quiz{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.qz{border:1px solid var(--ln);border-radius:12px;padding:12px}
+.qz pre{margin:0 0 10px;font:12.5px/1.5 var(--mono);white-space:pre-wrap;background:#f8fafc;border-radius:8px;padding:8px 10px}
+.qz .bt{display:flex;gap:8px;flex-wrap:wrap}.qz .rs{margin-top:10px;font-size:13.5px;border-radius:8px;padding:8px 10px;animation:slide .3s}
+.score{font-weight:800;color:var(--acc)}
+.try{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.try input{flex:1 1 260px;font:14px var(--mono);border:1px solid var(--ln2);border-radius:10px;padding:9px 12px;min-height:42px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut)}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+</style>
+
+<div class="ov" id="wel" hidden role="dialog" aria-modal="true" aria-labelledby="welT">
+ <div class="dlg">
+  <div class="dh"><h2 id="welT">Bienvenida</h2><div class="dots" id="wDots"><i class="on"></i><i></i><i></i><i></i></div><span class="sp"></span><button class="x" data-close aria-label="Cerrar">✕</button></div>
+  <div class="db">
+   <section class="pg on">
+    <h3>¿Para qué sirve esta página?</h3>
+    <p class="lead">Convierte un programa sencillo en C al código que ejecuta el <b>procesador segmentado RISC-V</b>, y te deja ver cómo lo procesa ciclo a ciclo.</p>
+    <div class="flow"><div class="fx"><b>C</b><small>tu programa</small></div><span class="ar">→</span><div class="fx"><b>Ensamblador</b><small>RISC-V · MIPS · ARM</small></div><span class="ar">→</span><div class="fx"><b>Hex / binario</b><small>codificación</small></div><span class="ar">→</span><div class="fx"><b>VHDL</b><small>ROM + testbench</small></div></div>
+    <div class="feat"><div><b>Compila y valida</b>Te dice por qué un código no funciona.</div><div><b>Verifica</b>Ejecuta el resultado en 4 modelos y compara.</div><div><b>Simula el pipeline</b>IF·ID·EX·MEM·WB con stalls y adelantamientos.</div><div><b>Ejecuta</b>Emulador integrado para RISC-V, MIPS y ARM.</div></div>
+   </section>
+   <section class="pg">
+    <h3>Limitaciones</h3>
+    <p class="lead">Toca una tarjeta para ver un ejemplo.</p>
+    <div class="lims" id="lims"></div>
+   </section>
+   <section class="pg">
+    <h3>Manual rápido</h3>
+    <p class="lead">Cuatro pasos. Se reproducen solos; toca uno para verlo.</p>
+    <div class="man">
+     <div class="stp" id="mSteps"></div>
+     <div class="win"><div class="tb"><i></i><i></i><i></i><span id="mTitle" style="margin-left:6px">main.c</span></div><div class="scr" id="mScr"></div></div>
+    </div>
+   </section>
+   <section class="pg">
+    <h3>¡Listo para empezar!</h3>
+    <p class="lead">Carga un ejemplo para probar todo, o escribe tu propio programa en el editor. El botón <b>Ayuda</b> de arriba explica cómo cargar los archivos en Active-HDL y en los emuladores.</p>
+    <div class="feat" style="margin-bottom:16px"><div><b>Emulador</b>La pestaña 3 ejecuta RISC-V, MIPS o ARM paso a paso, sin instalar nada.</div><div><b>Atajo</b>En la vista “Camino de datos” usa ← y → para avanzar ciclos.</div><div><b>Tip</b>Toca una línea del ensamblador para ir a ese ciclo en el pipeline.</div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="pri" id="wTry">Cargar Fibonacci y empezar</button><button id="wHelp">Abrir la ayuda</button></div>
+   </section>
+  </div>
+  <div class="df"><label class="chk"><input type="checkbox" id="wNo"> No volver a mostrar</label><span class="sp" style="flex:1"></span><button id="wPrev">Atrás</button><button class="pri" id="wNext">Siguiente</button></div>
+ </div>
+</div>
+
+<div class="ov" id="hlp" hidden role="dialog" aria-modal="true" aria-labelledby="hlpT">
+ <div class="dlg">
+  <div class="dh"><h2 id="hlpT">Ayuda</h2><span class="sp"></span><button id="hWel" style="min-height:34px;font-size:13px">Ver bienvenida</button><button class="x" data-close aria-label="Cerrar">✕</button></div>
+  <div class="db">
+   <div class="tabs" role="tablist" id="hTabs"><button role="tab" aria-selected="true" data-t="0">Cargar archivos</button><button role="tab" aria-selected="false" data-t="1">Restricciones</button><button role="tab" aria-selected="false" data-t="2">Qué trae la descarga</button></div>
+   <section class="pg on" id="hT0">
+    <div class="tools" id="tools"></div>
+    <div class="man"><div class="stp" id="tSteps"></div><div class="win"><div class="tb"><i></i><i></i><i></i><span id="tTitle" style="margin-left:6px"></span></div><div class="scr" id="tScr"></div></div></div>
+   </section>
+   <section class="pg" id="hT1">
+    <p class="lead">¿Se acepta o no? Elige y el compilador real te responde. <span class="score" id="qScore"></span></p>
+    <div class="quiz" id="quiz"></div>
+    <h4 style="margin:18px 0 4px">Prueba tu propia línea</h4>
+    <p class="lead" style="margin:0">Escribe el cuerpo de <code>main</code>; se envuelve en <code>int main() { … }</code>.</p>
+    <div class="try"><input id="tryIn" value="int a = 7; int b = a * 3; return b / 2;" aria-label="Código a probar"><button class="pri" id="tryGo">Probar</button><button id="tryOpen">Abrir en el editor</button></div>
+    <div id="tryOut"></div>
+   </section>
+   <section class="pg" id="hT2">
+    <p class="lead">“Descargar todo (.zip)” entrega estos archivos. Toca uno para ver dónde va.</p>
+    <div class="man"><div class="files" id="fTree"></div><div class="win"><div class="tb"><i></i><i></i><i></i><span id="fTitle" style="margin-left:6px"></span></div><div class="scr" id="fInfo" style="font:14px/1.55 Manrope"></div></div></div>
+   </section>
+  </div>
+ </div>
+</div>
+
+<script>
+// ===== Núcleo del compilador C (subconjunto) → RISC-V RILSB / MIPS32 / ARMv7-M =====
+const CORE = (() => {
+const RANGE_MIN = -2048, RANGE_MAX = 2047;
+class CErr extends Error { constructor(msg, line, kind) { super(msg); this.line = line; this.kind = kind || 'error'; } }
+
+// ---------- Léxico ----------
+const MULTI = ['<<=', '>>=', '<<', '>>', '<=', '>=', '==', '!=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '->'];
+const SINGLE = '+-*/%&|^~!<>=(){}[];,?:.';
+function lex(src) {
+  const toks = []; let i = 0, line = 1;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\n') { line++; i++; continue; }
+    if (/\s/.test(c)) { i++; continue; }
+    if (src.startsWith('//', i)) { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (src.startsWith('/*', i)) { const j = src.indexOf('*/', i + 2); if (j < 0) throw new CErr('Comentario /* sin cerrar', line); for (let k = i; k < j; k++) if (src[k] === '\n') line++; i = j + 2; continue; }
+    if (c === '#') throw new CErr('Directivas del preprocesador (#include, #define) no permitidas: no hay funciones de biblioteca en el procesador', line);
+    if (c === '"' || c === "'") throw new CErr('Cadenas y caracteres no soportados: solo enteros int de 32 bits', line);
+    if (/[0-9]/.test(c)) {
+      let m = src.slice(i).match(/^(0[xX][0-9a-fA-F]+|[0-9]+)([a-zA-Z_.][a-zA-Z0-9_.]*)?/);
+      if (m[2]) throw new CErr(/^\./.test(m[2]) || /[eEfF]/.test(m[2]) ? 'Números de punto flotante no soportados: solo enteros int' : `Literal numérico no válido: ${m[0]}`, line);
+      let v = Number(m[1]);
+      if (v > 0xFFFFFFFF) throw new CErr(`La constante ${m[1]} no cabe en 32 bits`, line);
+      toks.push({ t: 'num', v: v | 0, raw: m[1], line }); i += m[0].length; continue;
+    }
+    if (/[A-Za-z_]/.test(c)) { const m = src.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/)[0]; toks.push({ t: 'id', v: m, line }); i += m.length; continue; }
+    const mo = MULTI.find(o => src.startsWith(o, i));
+    if (mo) { toks.push({ t: 'op', v: mo, line }); i += mo.length; continue; }
+    if (SINGLE.includes(c)) { toks.push({ t: 'op', v: c, line }); i++; continue; }
+    throw new CErr(`Carácter no reconocido: '${c}'`, line);
+  }
+  toks.push({ t: 'eof', v: '<fin>', line });
+  return toks;
+}
+
+// ---------- Sintaxis ----------
+const BADTYPES = { float: 'float (punto flotante)', double: 'double (punto flotante)', char: 'char', long: 'long', short: 'short', unsigned: 'unsigned', signed: 'signed', struct: 'struct', union: 'union', enum: 'enum', bool: 'bool', _Bool: '_Bool' };
+const BADKW = { switch: 'switch', case: 'case', goto: 'goto', do: 'do-while', sizeof: 'sizeof', typedef: 'typedef', static: 'static', const: 'const', volatile: 'volatile', extern: 'extern', register: 'register', void: 'void' };
+function parse(src) {
+  const T = lex(src); let p = 0;
+  const peek = (k = 0) => T[p + k], next = () => T[p++];
+  const is = (v, k = 0) => T[p + k].v === v && T[p + k].t !== 'num';
+  const expect = (v, what) => { const t = next(); if (t.v !== v || t.t === 'num') throw new CErr(`Se esperaba '${v}'${what ? ' ' + what : ''} y se encontró '${t.v}'`, t.line); return t; };
+  const checkId = t => {
+    if (t.t !== 'id') throw new CErr(`Se esperaba un identificador y se encontró '${t.v}'`, t.line);
+    if (BADTYPES[t.v]) throw new CErr(`Tipo ${BADTYPES[t.v]} no soportado: solo int de 32 bits`, t.line);
+    if (BADKW[t.v]) throw new CErr(`'${BADKW[t.v]}' no está soportado por el compilador`, t.line);
+    if (['int', 'if', 'else', 'while', 'for', 'return', 'break', 'continue', 'main'].includes(t.v)) throw new CErr(`'${t.v}' es palabra reservada`, t.line);
+  };
+  // cabecera: int main ( [void] ) {
+  const t0 = peek();
+  if (t0.t === 'id' && BADTYPES[t0.v]) throw new CErr(`Tipo ${BADTYPES[t0.v]} no soportado: solo int de 32 bits`, t0.line);
+  if (t0.v === 'void' && T[1].v === 'main') throw new CErr("Usa 'int main()' en lugar de 'void main()'", t0.line);
+  expect('int', 'al inicio (int main)');
+  const nm = next();
+  if (nm.v !== 'main') throw new CErr(`Solo se permite la función main; se encontró la función '${nm.v}'. No hay llamadas a funciones (falta JAL/JALR)`, nm.line);
+  expect('(');
+  if (is('void')) next();
+  if (!is(')')) throw new CErr('main no debe recibir parámetros', peek().line);
+  expect(')');
+  const body = block();
+  if (peek().t !== 'eof') {
+    const t = peek();
+    throw new CErr(t.v === 'int' || BADTYPES[t.v] || t.v === 'void' ? 'Solo se permite una función (main): las funciones auxiliares requieren llamadas (JAL/JALR) que el procesador no tiene' : `Código después de main: '${t.v}'`, t.line);
+  }
+  return body;
+
+  function block() { const o = expect('{'); const s = []; while (!is('}')) { if (peek().t === 'eof') throw new CErr("Falta '}'", o.line); s.push(stmt()); } next(); return { k: 'block', s, line: o.line }; }
+  function stmt() {
+    const t = peek();
+    if (t.t === 'id' && BADTYPES[t.v]) throw new CErr(`Tipo ${BADTYPES[t.v]} no soportado: solo int de 32 bits`, t.line);
+    if (t.t === 'id' && BADKW[t.v]) throw new CErr(`'${BADKW[t.v]}' no está soportado (usa if/else, while o for)`, t.line);
+    if (t.v === '{' && t.t === 'op') return block();
+    if (t.v === ';' && t.t === 'op') { next(); return { k: 'empty', line: t.line }; }
+    if (t.t === 'id') switch (t.v) {
+      case 'int': { const d = decl(); expect(';'); return d; }
+      case 'if': { next(); expect('('); const c = expr(); expect(')'); const th = stmt(); let el = null; if (is('else')) { next(); el = stmt(); } return { k: 'if', c, th, el, line: t.line }; }
+      case 'while': { next(); expect('('); const c = expr(); expect(')'); return { k: 'while', c, b: stmt(), line: t.line }; }
+      case 'for': {
+        next(); expect('(');
+        let init = null; if (!is(';')) init = is('int') ? decl() : simpleList(); expect(';');
+        let c = null; if (!is(';')) c = expr(); expect(';');
+        let step = null; if (!is(')')) step = simpleList(); expect(')');
+        return { k: 'for', init, c, step, b: stmt(), line: t.line };
+      }
+      case 'return': { next(); let e = null; if (!is(';')) e = expr(); expect(';'); return { k: 'return', e, line: t.line }; }
+      case 'break': case 'continue': next(); expect(';'); return { k: t.v, line: t.line };
+    }
+    const s = simpleList(); expect(';'); return s;
+  }
+  function decl() {
+    const t = expect('int'); const items = [];
+    do {
+      if (is('*')) throw new CErr('Punteros no soportados: solo int de 32 bits', peek().line);
+      const id = next(); checkId(id);
+      if (is('(')) throw new CErr(`Declarar funciones ('${id.v}') no está permitido: solo main`, id.line);
+      if (is('*')) throw new CErr('Punteros no soportados', id.line);
+      if (is('[')) {
+        next(); const n = next(); if (n.t !== 'num') throw new CErr('El tamaño del arreglo debe ser una constante entera', n.line); expect(']');
+        if (is('[')) throw new CErr('Arreglos multidimensionales no soportados', n.line);
+        if (n.v <= 0 || n.v > 64) throw new CErr('Tamaño de arreglo permitido: 1 a 64 elementos', n.line);
+        let init = null;
+        if (is('=')) { next(); expect('{'); init = []; if (!is('}')) { do { init.push(expr()); } while (is(',') && next()); } expect('}'); if (init.length > n.v) throw new CErr('Demasiados valores en el inicializador del arreglo', id.line); }
+        items.push({ name: id.v, arr: n.v, init, line: id.line });
+      } else {
+        let init = null; if (is('=')) { next(); init = expr(); }
+        items.push({ name: id.v, init, line: id.line });
+      }
+    } while (is(',') && next());
+    return { k: 'decl', items, line: t.line };
+  }
+  function simpleList() { const a = [simple()]; while (is(',')) { next(); a.push(simple()); } return a.length === 1 ? a[0] : { k: 'block', s: a, line: a[0].line }; }
+  function simple() {
+    const t = peek();
+    if (is('++') || is('--')) { next(); const lv = lvalue(); return { k: 'assign', lv, op: t.v === '++' ? '+' : '-', e: { k: 'num', v: 1 }, line: t.line }; }
+    const lv = lvalue();
+    const o = next();
+    if (o.v === '++' || o.v === '--') return { k: 'assign', lv, op: o.v[0], e: { k: 'num', v: 1 }, line: t.line };
+    if (o.v === '=') return { k: 'assign', lv, op: null, e: expr(), line: t.line };
+    if (['+=', '-=', '&=', '|=', '^=', '<<=', '>>=', '*=', '/=', '%='].includes(o.v)) return { k: 'assign', lv, op: o.v.slice(0, -1), e: expr(), line: t.line };
+    if (o.v === '(') throw new CErr(`Llamada a función '${lv.name}()' no permitida: el procesador no tiene JAL/JALR`, o.line);
+    throw new CErr(`Sentencia no válida cerca de '${o.v}' (se esperaba una asignación)`, o.line);
+  }
+  function lvalue() {
+    const t = next();
+    if (t.t === 'op' && t.v === '*') throw new CErr('Punteros no soportados', t.line);
+    checkId(t);
+    if (is('[')) { next(); const i = expr(); expect(']'); return { k: 'idx', name: t.v, i, line: t.line }; }
+    return { k: 'var', name: t.v, line: t.line };
+  }
+  // expresiones
+  function expr() { const e = bin(0); if (is('=') || ['+=', '-=', '&=', '|=', '^=', '<<=', '>>=', '*=', '/=', '%='].some(o => is(o))) throw new CErr('Asignaciones dentro de expresiones no soportadas: escribe la asignación como sentencia', peek().line); if (is('?')) throw new CErr('Operador ternario ?: no soportado: usa if/else', peek().line); return e; }
+  function bin(lvl) {
+    const LV = [['||'], ['&&'], ['|'], ['^'], ['&'], ['==', '!='], ['<', '<=', '>', '>='], ['<<', '>>'], ['+', '-'], ['*', '/', '%']];
+    if (lvl === LV.length) return unary();
+    let l = bin(lvl + 1);
+    while (peek().t === 'op' && LV[lvl].includes(peek().v)) {
+      const o = next();
+      const r = bin(lvl + 1); l = { k: 'bin', op: o.v, l, r, line: o.line };
+    }
+    return l;
+  }
+  function unary() {
+    const t = peek();
+    if (t.t === 'op' && ['-', '~', '!', '+'].includes(t.v)) { next(); const e = unary(); return t.v === '+' ? e : { k: 'un', op: t.v, e, line: t.line }; }
+    if (t.t === 'op' && (t.v === '++' || t.v === '--')) throw new CErr(`'${t.v}' dentro de expresiones no soportado: úsalo como sentencia`, t.line);
+    if (t.t === 'op' && (t.v === '*' || t.v === '&')) throw new CErr('Punteros y direcciones (&x, *p) no soportados', t.line);
+    return primary();
+  }
+  function primary() {
+    const t = next();
+    if (t.t === 'num') return { k: 'num', v: t.v, line: t.line };
+    if (t.t === 'op' && t.v === '(') {
+      if (peek().t === 'id' && (peek().v === 'int' || BADTYPES[peek().v])) throw new CErr('Conversiones de tipo (cast) no soportadas', t.line);
+      const e = expr(); expect(')'); return e;
+    }
+    if (t.t === 'id') {
+      checkId(t);
+      if (is('(')) throw new CErr(`Llamada a función '${t.v}()' no permitida: el procesador no tiene JAL/JALR y el código debe ir todo dentro de main`, t.line);
+      if (is('++') || is('--')) throw new CErr(`'${peek().v}' dentro de expresiones no soportado: úsalo como sentencia`, t.line);
+      if (is('.') || is('->')) throw new CErr('Estructuras no soportadas', t.line);
+      if (is('[')) { next(); const i = expr(); expect(']'); return { k: 'idx', name: t.v, i, line: t.line }; }
+      return { k: 'var', name: t.v, line: t.line };
+    }
+    throw new CErr(`Expresión no válida cerca de '${t.v}'`, t.line);
+  }
+}
+
+// ---------- Generación de IR (= RISC-V RILSB 1:1) ----------
+const NV = 12, NT = 7;
+function codegen(ast) {
+  const ir = [], warn = [], vars = {}, arrays = {}; let nv = 0, memNext = 16, lab = 0, usedT = new Array(NT).fill(false), maxT = 0;
+  const loops = []; let curLine = 0;
+  const E = (op, a = {}) => ir.push(Object.assign({ op, line: curLine }, a));
+  const L = name => { const l = `${name}_${lab++}`; return l; };
+  const label = l => ir.push({ op: 'label', name: l });
+  const alloc = () => { const i = usedT.indexOf(false); if (i < 0) throw new CErr('Expresión demasiado compleja: no hay registros temporales libres (x5–x7, x28–x31)', curLine); usedT[i] = true; maxT = Math.max(maxT, i + 1); return 't' + i; };
+  const free = r => { if (r && r[0] === 't') usedT[+r.slice(1)] = false; };
+  const isTmp = r => r[0] === 't';
+  const fit = c => c >= RANGE_MIN && c <= RANGE_MAX;
+  const fold = e => {
+    if (e.k === 'un') { const x = fold(e.e); if (x.k === 'num') return { k: 'num', v: e.op === '-' ? (-x.v) | 0 : e.op === '~' ? ~x.v : (x.v ? 0 : 1) }; return { ...e, e: x }; }
+    if (e.k === 'bin') {
+      const l = fold(e.l), r = fold(e.r);
+      if (l.k === 'num' && r.k === 'num') { const a = l.v, b = r.v;
+        if ((e.op === '/' || e.op === '%') && b === 0) throw new CErr('División entre cero', e.line);
+        if (e.op === '*') return { k: 'num', v: Math.imul(a, b) };
+        if (e.op === '/') return { k: 'num', v: (a / b) | 0 };
+        if (e.op === '%') return { k: 'num', v: (a % b) | 0 };
+        const v = { '+': a + b, '-': a - b, '&': a & b, '|': a | b, '^': a ^ b, '<<': a << (b & 31), '>>': a >> (b & 31), '<': +(a < b), '>': +(a > b), '<=': +(a <= b), '>=': +(a >= b), '==': +(a === b), '!=': +(a !== b), '&&': +(!!a && !!b), '||': +(!!a || !!b) }[e.op]; return { k: 'num', v: v | 0 }; }
+      return { ...e, l, r };
+    }
+    if (e.k === 'idx') return { ...e, i: fold(e.i) };
+    return e;
+  };
+  const vreg = (name, line) => { if (!(name in vars)) { if (name in arrays) throw new CErr(`'${name}' es un arreglo: usa ${name}[i]`, line); throw new CErr(`Variable '${name}' no declarada`, line); } return vars[name]; };
+  const arr = (name, line) => { if (!(name in arrays)) throw new CErr(name in vars ? `'${name}' no es un arreglo` : `Arreglo '${name}' no declarado`, line); return arrays[name]; };
+
+  function loadConst(rd, c) {
+    if (fit(c)) { E('addi', { rd, rs1: 'zero', imm: c }); return; }
+    for (let s = 1; s < 31; s++) { if ((c >> s) << s === c && fit(c >> s)) { E('addi', { rd, rs1: 'zero', imm: c >> s, note: `${c} no cabe en 12 bits: ${c >> s} << ${s}` }); E('slli', { rd, rs1: rd, imm: s }); warn.push({ line: curLine, msg: `La constante ${c} está fuera de [−2048, 2047] y no hay LUI: se arma como ${c >> s} << ${s}` }); return; } }
+    for (let s = 1; s <= 11; s++) { const k = c >> s, r = c - (k << s); if (fit(k) && fit(r)) { E('addi', { rd, rs1: 'zero', imm: k, note: `${c} = (${k} << ${s}) + ${r}` }); E('slli', { rd, rs1: rd, imm: s }); E('addi', { rd, rs1: rd, imm: r }); warn.push({ line: curLine, msg: `La constante ${c} está fuera de rango y no hay LUI: se arma con addi + slli + addi` }); return; } }
+    const hi = c >> 22, mid = (c >> 11) & 0x7FF, lo = c & 0x7FF;
+    E('addi', { rd, rs1: 'zero', imm: hi, note: `${c} armado en trozos de 11 bits` }); E('slli', { rd, rs1: rd, imm: 11 }); if (mid) E('addi', { rd, rs1: rd, imm: mid }); E('slli', { rd, rs1: rd, imm: 11 }); if (lo) E('addi', { rd, rs1: rd, imm: lo });
+    warn.push({ line: curLine, msg: `La constante ${c} necesita ${3 + !!mid + !!lo} instrucciones (no hay LUI)` });
+  }
+  // devuelve registro con el valor (var, zero o temporal)
+  function gen(e) {
+    e = fold(e);
+    if (e.k === 'num' && e.v === 0) return 'zero';
+    if (e.k === 'var') return vreg(e.name, e.line);
+    return genInto(e, null);
+  }
+  function elemAddr(name, ie, line) { // → {base, off}
+    const a = arr(name, line); ie = fold(ie);
+    if (ie.k === 'num') { if (ie.v < 0 || ie.v >= a.n) throw new CErr(`Índice ${ie.v} fuera del arreglo ${name}[${a.n}]`, line); return { base: 'zero', off: a.base + 4 * ie.v }; }
+    const r = gen(ie); const t = isTmp(r) ? r : alloc(); E('slli', { rd: t, rs1: r, imm: 2, note: `${name}[i]: i*4` }); return { base: t, off: a.base };
+  }
+  // rd = null → se asigna un temporal después de liberar los operandos (los reutiliza)
+  function genInto(e, rd) {
+    e = fold(e);
+    const D = (...ops) => { ops.forEach(free); if (!rd) rd = alloc(); return rd; };
+    switch (e.k) {
+      case 'num': loadConst(D(), e.v); return rd;
+      case 'var': E('addi', { rd: D(), rs1: vreg(e.name, e.line), imm: 0 }); return rd;
+      case 'idx': { const { base, off } = elemAddr(e.name, e.i, e.line); E('lw', { rd: D(base), rs1: base, imm: off }); return rd; }
+      case 'un': {
+        const r = gen(e.e); D(r);
+        if (e.op === '-') E('sub', { rd, rs1: 'zero', rs2: r });
+        else if (e.op === '~') E('xori', { rd, rs1: r, imm: -1 });
+        else { E('sltu', { rd, rs1: 'zero', rs2: r }); E('xori', { rd, rs1: rd, imm: 1 }); }
+        return rd;
+      }
+      case 'bin': {
+        let { op, l, r } = e;
+        if (l.k === 'num' && r.k !== 'num' && ['+', '&', '^', '|', '*'].includes(op)) [l, r] = [r, l];
+        if (op === '*') return genMul(l, r, D, e.line);
+        if (op === '/' || op === '%') return genDiv(l, r, op, D, e.line);
+        if (r.k === 'num') {
+          const c = r.v;
+          const imm = { '+': fit(c) && 'addi', '-': fit(-c) && 'addi', '&': fit(c) && 'andi', '^': fit(c) && 'xori', '|': fit(c) && 'ori', '<': fit(c) && 'slti', '<<': 'slli', '>>': 'srai' }[op];
+          if (imm) {
+            if ((op === '<<' || op === '>>') && (c < 0 || c > 31)) throw new CErr(`Desplazamiento de ${c} fuera de rango (0–31)`, e.line);
+            const a = gen(l); E(imm, { rd: D(a), rs1: a, imm: op === '-' ? -c : c }); return rd;
+          }
+        }
+        if (r.k === 'num' && (op === '>=' && fit(r.v) || op === '<=' && fit(r.v + 1) || op === '>' && fit(r.v + 1))) {
+          const a = gen(l); D(a); const c = op === '>=' ? r.v : r.v + 1;
+          E('slti', { rd, rs1: a, imm: c }); if (op !== '<=') E('xori', { rd, rs1: rd, imm: 1 }); return rd;
+        }
+        if (op === '&&' || op === '||') {
+          const a = gen(l); free(a); const ta = alloc(); E('sltu', { rd: ta, rs1: 'zero', rs2: a });
+          const b = gen(r); free(b); const tb = alloc(); E('sltu', { rd: tb, rs1: 'zero', rs2: b });
+          E(op === '&&' ? 'and' : 'or', { rd: D(ta, tb), rs1: ta, rs2: tb }); return rd;
+        }
+        const a = gen(l), b = gen(r); D(a, b);
+        const R = { '+': 'add', '-': 'sub', '&': 'and', '|': 'or', '^': 'xor', '<<': 'sll', '>>': 'sra' }[op];
+        if (R) E(R, { rd, rs1: a, rs2: b });
+        else if (op === '<') E('slt', { rd, rs1: a, rs2: b });
+        else if (op === '>') E('slt', { rd, rs1: b, rs2: a });
+        else if (op === '<=') { E('slt', { rd, rs1: b, rs2: a }); E('xori', { rd, rs1: rd, imm: 1 }); }
+        else if (op === '>=') { E('slt', { rd, rs1: a, rs2: b }); E('xori', { rd, rs1: rd, imm: 1 }); }
+        else if (op === '==' || op === '!=') { E('xor', { rd, rs1: a, rs2: b }); E('sltu', { rd, rs1: 'zero', rs2: rd }); if (op === '==') E('xori', { rd, rs1: rd, imm: 1 }); }
+        return rd;
+      }
+    }
+  }
+  // ---- multiplicación con corrimientos y sumas ----
+  function genMul(l, r, D, line) {
+    if (r.k === 'num') {
+      let c = r.v; const neg = c < 0; c = Math.abs(c) >>> 0;
+      if (c === 0) { const a = gen(l); const rd = D(a); E('addi', { rd, rs1: 'zero', imm: 0 }); return rd; }
+      const bits = []; for (let k = 0; k < 32; k++) if ((c >>> k) & 1) bits.push(k);
+      const a = gen(l);
+      if (bits.length === 1) { const rd = D(a); if (bits[0]) E('slli', { rd, rs1: a, imm: bits[0], note: `× ${r.v} = << ${bits[0]}` }); else E('addi', { rd, rs1: a, imm: 0 }); if (neg) E('sub', { rd, rs1: 'zero', rs2: rd }); return rd; }
+      const acc = alloc(), t = alloc();
+      warn.push({ line, msg: `× ${r.v}: sin MUL, se resuelve con corrimientos y sumas (${bits.map(k => k ? 'x<<' + k : 'x').join(' + ')})` });
+      bits.forEach((k, i) => { const dst = i ? t : acc; if (k) E('slli', { rd: dst, rs1: a, imm: k, note: i ? '' : `× ${r.v} con corrimientos y sumas` }); else E('addi', { rd: dst, rs1: a, imm: 0 }); if (i) E('add', { rd: acc, rs1: acc, rs2: t }); });
+      free(t); const rd = D(a, acc);
+      if (neg) E('sub', { rd, rs1: 'zero', rs2: acc }); else if (rd !== acc) E('addi', { rd, rs1: acc, imm: 0 });
+      return rd;
+    }
+    // general: algoritmo de sumas y corrimientos (shift-and-add), 32 bits módulo 2^32
+    const a = gen(l), b = gen(r);
+    const M = isTmp(a) ? a : alloc(), Q = isTmp(b) ? b : alloc();
+    if (M !== a) E('addi', { rd: M, rs1: a, imm: 0, note: 'multiplicando' }); if (Q !== b) E('addi', { rd: Q, rs1: b, imm: 0, note: 'multiplicador' });
+    const P = alloc(), T = alloc(), lp = L('mul'), sk = L('mulsig'), en = L('finmul');
+    warn.push({ line, msg: 'a × b: sin MUL, se genera un ciclo de sumas y corrimientos (shift-and-add)' });
+    E('addi', { rd: P, rs1: 'zero', imm: 0, note: 'producto = 0' });
+    label(lp); E('beq', { rs1: Q, rs2: 'zero', target: en });
+    E('andi', { rd: T, rs1: Q, imm: 1, note: 'bit menos significativo' }); E('beq', { rs1: T, rs2: 'zero', target: sk });
+    E('add', { rd: P, rs1: P, rs2: M, note: 'suma parcial' });
+    label(sk); E('slli', { rd: M, rs1: M, imm: 1 }); E('srli', { rd: Q, rs1: Q, imm: 1 }); E('beq', { rs1: 'zero', rs2: 'zero', target: lp });
+    label(en); free(T); free(M); free(Q); const rd = D(P); if (rd !== P) E('addi', { rd, rs1: P, imm: 0 }); return rd;
+  }
+  // ---- división / módulo con corrimientos y restas ----
+  function genDiv(l, r, op, D, line) {
+    if (r.k === 'num' && r.v === 0) throw new CErr('División entre cero', line);
+    if (r.k === 'num') {
+      const c = Math.abs(r.v), k = Math.log2(c);
+      if (Number.isInteger(k)) {
+        const a = gen(l);
+        if (k === 0) { const rd = D(a); if (op === '%') E('addi', { rd, rs1: 'zero', imm: 0 }); else if (r.v < 0) E('sub', { rd, rs1: 'zero', rs2: a }); else E('addi', { rd, rs1: a, imm: 0 }); return rd; }
+        const t = alloc();
+        E('srai', { rd: t, rs1: a, imm: 31, note: `${op === '/' ? '÷' : '%'} ${r.v}: ajuste para truncar hacia cero` }); E('srli', { rd: t, rs1: t, imm: 32 - k }); E('add', { rd: t, rs1: t, rs2: a });
+        if (op === '/') { E('srai', { rd: t, rs1: t, imm: k }); const rd = D(a, t); if (r.v < 0) E('sub', { rd, rs1: 'zero', rs2: t }); else if (rd !== t) E('addi', { rd, rs1: t, imm: 0 }); return rd; }
+        E('srai', { rd: t, rs1: t, imm: k }); E('slli', { rd: t, rs1: t, imm: k }); const rd = D(a, t); E('sub', { rd, rs1: a, rs2: t }); return rd;
+      }
+    }
+    warn.push({ line, msg: `a ${op === '/' ? '÷' : '%'} b: sin DIV, se genera división con restas y corrimientos (32 iteraciones)` });
+    const a = gen(l), b = gen(r);
+    const S = alloc(); if (op === '/') { E('xor', { rd: S, rs1: a, rs2: b, note: 'signo del cociente' }); E('srai', { rd: S, rs1: S, imm: 31 }); } else E('srai', { rd: S, rs1: a, imm: 31, note: 'signo del residuo' });
+    const N = alloc(), Dv = alloc(), T = alloc();
+    E('srai', { rd: T, rs1: a, imm: 31 }); E('xor', { rd: N, rs1: a, rs2: T }); E('sub', { rd: N, rs1: N, rs2: T, note: '|dividendo|' });
+    E('srai', { rd: T, rs1: b, imm: 31 }); E('xor', { rd: Dv, rs1: b, rs2: T }); E('sub', { rd: Dv, rs1: Dv, rs2: T, note: '|divisor|' });
+    free(a); free(b);
+    const R = alloc(), I = alloc(), lp = L('div'), sk = L('divsig');
+    E('addi', { rd: R, rs1: 'zero', imm: 0, note: 'residuo = 0' }); E('addi', { rd: I, rs1: 'zero', imm: 32, note: '32 iteraciones' });
+    label(lp);
+    E('srli', { rd: T, rs1: N, imm: 31 }); E('slli', { rd: R, rs1: R, imm: 1 }); E('or', { rd: R, rs1: R, rs2: T, note: 'baja el siguiente bit' });
+    E('slli', { rd: N, rs1: N, imm: 1 }); E('sltu', { rd: T, rs1: R, rs2: Dv }); E('bne', { rs1: T, rs2: 'zero', target: sk });
+    E('sub', { rd: R, rs1: R, rs2: Dv, note: 'resta el divisor' }); E('ori', { rd: N, rs1: N, imm: 1, note: 'bit de cociente = 1' });
+    label(sk); E('addi', { rd: I, rs1: I, imm: -1 }); E('bne', { rs1: I, rs2: 'zero', target: lp });
+    const res = op === '/' ? N : R; free(I); free(Dv); free(op === '/' ? R : N);
+    E('xor', { rd: res, rs1: res, rs2: S, note: 'aplica el signo' }); free(T); free(S); free(res);
+    const rd = D(); E('sub', { rd, rs1: res, rs2: S }); return rd;
+  }
+  // El procesador solo compara con BEQ/BNE (CMP_EQ_32): <, >, <=, >= usan SLT/SLTI
+  const REL = { '<': 0, '>': 1, '<=': 1, '>=': 0 }; // 1 = operandos invertidos
+  const NEG = { beq: 'bne', bne: 'beq' };
+  function jump(e, target, when) { // salta a target si cond == when
+    e = fold(e);
+    if (e.k === 'num') { if (!!e.v === when) E('beq', { rs1: 'zero', rs2: 'zero', target, note: 'salto incondicional' }); return; }
+    if (e.k === 'un' && e.op === '!') return jump(e.e, target, !when);
+    if (e.k === 'bin' && (e.op === '&&' || e.op === '||')) {
+      if ((e.op === '&&') !== when) { jump(e.l, target, when); jump(e.r, target, when); }
+      else { const m = L('sig'); jump(e.l, m, !when); jump(e.r, target, when); label(m); }
+      return;
+    }
+    if (e.k === 'bin' && (e.op === '==' || e.op === '!=')) {
+      let br = e.op === '==' ? 'beq' : 'bne'; if (!when) br = NEG[br];
+      const a = gen(e.l), b = gen(e.r); E(br, { rs1: a, rs2: b, target }); free(a); free(b); return;
+    }
+    if (e.k === 'bin' && e.op in REL) {
+      // t = (a < b) para < y >=;  t = (b < a) para > y <=
+      const truthy = e.op === '<' || e.op === '>'; let t;
+      if (e.r.k === 'num' && (e.op === '<' || e.op === '>=') && fit(e.r.v)) { const a = gen(e.l); free(a); t = alloc(); E('slti', { rd: t, rs1: a, imm: e.r.v, note: 'condición' }); }
+      else if (e.r.k === 'num' && (e.op === '>' || e.op === '<=') && fit(e.r.v + 1)) { const a = gen(e.l); free(a); t = alloc(); E('slti', { rd: t, rs1: a, imm: e.r.v + 1, note: 'condición' }); }
+      else { const a = gen(e.l), b = gen(e.r); free(a); free(b); t = alloc(); E('slt', REL[e.op] ? { rd: t, rs1: b, rs2: a, note: 'condición' } : { rd: t, rs1: a, rs2: b, note: 'condición' }); }
+      // con slti(c+1): '>' es !(a < c+1) y '<=' es (a < c+1)
+      const pos = (e.r.k === 'num' && (e.op === '>' || e.op === '<=') && fit(e.r.v + 1)) ? e.op === '<=' : truthy;
+      E(pos === when ? 'bne' : 'beq', { rs1: t, rs2: 'zero', target }); free(t); return;
+    }
+    const r = gen(e); E(when ? 'bne' : 'beq', { rs1: r, rs2: 'zero', target }); free(r);
+  }
+  function assign(lv, e, line) {
+    if (lv.k === 'var') { genInto(e, vreg(lv.name, line)); return; }
+    const v = gen(e); const { base, off } = elemAddr(lv.name, lv.i, line); E('sw', { rs1: base, rs2: v, imm: off }); free(base); free(v);
+  }
+  const HALT = 'fin';
+  function st(s) {
+    curLine = s.line || curLine;
+    switch (s.k) {
+      case 'block': s.s.forEach(st); return;
+      case 'empty': return;
+      case 'decl': for (const it of s.items) {
+        curLine = it.line;
+        if (it.name in arrays || (it.arr && it.name in vars)) throw new CErr(`'${it.name}' ya fue declarada`, it.line);
+        if (it.name in vars) { warn.push({ line: it.line, msg: `'${it.name}' se vuelve a declarar: se reutiliza su registro` }); if (it.init) genInto(it.init, vars[it.name]); continue; }
+        if (it.arr) {
+          if (memNext + 4 * it.arr > 1024) throw new CErr('Los arreglos no caben en la memoria de datos (256 palabras, direcciones 16–1023)', it.line);
+          arrays[it.name] = { base: memNext, n: it.arr }; memNext += 4 * it.arr;
+          (it.init || []).forEach((ex, k) => { const v = gen(ex); if (v !== 'zero') E('sw', { rs1: 'zero', rs2: v, imm: arrays[it.name].base + 4 * k, note: `${it.name}[${k}]` }); free(v); });
+        } else {
+          if (nv >= NV) throw new CErr(`Demasiadas variables (máximo ${NV} en registros)`, it.line);
+          vars[it.name] = 'v' + nv++;
+          if (it.init) genInto(it.init, vars[it.name]);
+        }
+      } return;
+      case 'assign': {
+        const cur = s.lv.k === 'var' ? { k: 'var', name: s.lv.name, line: s.line } : { k: 'idx', name: s.lv.name, i: s.lv.i, line: s.line };
+        assign(s.lv, s.op ? { k: 'bin', op: s.op, l: cur, r: s.e, line: s.line } : s.e, s.line); return;
+      }
+      case 'if': {
+        const le = L('sino'), lf = L('finsi');
+        jump(s.c, s.el ? le : lf, false); st(s.th);
+        if (s.el) { E('beq', { rs1: 'zero', rs2: 'zero', target: lf, note: 'salta el else' }); label(le); st(s.el); }
+        label(lf); return;
+      }
+      case 'while': case 'for': {
+        if (s.k === 'for' && s.init) st(s.init);
+        const lt = L(s.k === 'for' ? 'para' : 'mientras'), lc = L('cont'), le = L('fin' + (s.k === 'for' ? 'para' : 'mientras'));
+        label(lt); curLine = s.line; if (s.c) jump(s.c, le, false);
+        loops.push({ brk: le, cont: lc }); st(s.b); loops.pop();
+        label(lc); if (s.k === 'for' && s.step) st(s.step);
+        curLine = s.line; E('beq', { rs1: 'zero', rs2: 'zero', target: lt, note: 'regresa al ciclo' }); label(le); return;
+      }
+      case 'break': case 'continue': { if (!loops.length) throw new CErr(`'${s.k}' fuera de un ciclo`, s.line); const lp = loops[loops.length - 1]; E('beq', { rs1: 'zero', rs2: 'zero', target: s.k === 'break' ? lp.brk : lp.cont, note: s.k }); return; }
+      case 'return': { if (s.e) { const v = gen(s.e); E('sw', { rs1: 'zero', rs2: v, imm: 0, note: 'return → mem[0]' }); free(v); } E('beq', { rs1: 'zero', rs2: 'zero', target: HALT }); return; }
+    }
+  }
+  st(ast);
+  label(HALT); curLine = 0; E('beq', { rs1: 'zero', rs2: 'zero', target: HALT, note: 'halt' });
+  // peephole: salto incondicional a la etiqueta siguiente
+  for (let i = 0; i < ir.length; i++) {
+    const x = ir[i]; if (x.op !== 'beq' || x.rs1 !== 'zero' || x.rs2 !== 'zero' || x.note === 'halt') continue;
+    let j = i + 1, hit = false; while (j < ir.length && ir[j].op === 'label') { if (ir[j].name === x.target) hit = true; j++; }
+    if (hit) { ir.splice(i, 1); i--; }
+  }
+  // quitar etiquetas sin uso
+  const used = new Set(ir.filter(x => x.target).map(x => x.target));
+  const out = ir.filter(x => x.op !== 'label' || used.has(x.name));
+  return { ir: out, vars, arrays, warn, nv, maxT, memNext };
+}
+
+// ---------- RISC-V ----------
+const RV_V = [19, 20, 21, 22, 23, 24, 25, 26, 27, 18, 9, 8], RV_T = [5, 6, 7, 28, 29, 30, 31];
+const rvReg = r => r === 'zero' ? 0 : r[0] === 'v' ? RV_V[+r.slice(1)] : RV_T[+r.slice(1)];
+const RV = {
+  add: ['R', 0, 0], sub: ['R', 0, 0x20], sll: ['R', 1, 0], slt: ['R', 2, 0], sltu: ['R', 3, 0], xor: ['R', 4, 0], srl: ['R', 5, 0], sra: ['R', 5, 0x20], or: ['R', 6, 0], and: ['R', 7, 0],
+  addi: ['I', 0], slti: ['I', 2], sltiu: ['I', 3], xori: ['I', 4], ori: ['I', 6], andi: ['I', 7], slli: ['I', 1], srli: ['I', 5], srai: ['I', 5],
+  lw: ['L', 2], sw: ['S', 2], beq: ['B', 0], bne: ['B', 1], blt: ['B', 4], bge: ['B', 5], bltu: ['B', 6], bgeu: ['B', 7]
+};
+function rvEncode(x, pc, labels) {
+  const [f, f3, f7] = RV[x.op]; const rd = rvReg(x.rd || 'zero'), rs1 = rvReg(x.rs1 || 'zero'), rs2 = rvReg(x.rs2 || 'zero');
+  let w, imm = x.imm | 0;
+  if (f === 'R') w = (f7 << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | 0x33;
+  else if (f === 'I') { if (x.op === 'srai') imm = 0x400 | (imm & 31); else if (x.op === 'slli' || x.op === 'srli') imm &= 31; w = ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | 0x13; }
+  else if (f === 'L') w = ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | 0x03;
+  else if (f === 'S') w = (((imm >> 5) & 0x7F) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((imm & 31) << 7) | 0x23;
+  else { imm = labels[x.target] - pc; if (imm < -4096 || imm > 4094) throw new CErr('Salto fuera del rango de 13 bits', x.line);
+    w = (((imm >> 12) & 1) << 31) | (((imm >> 5) & 0x3F) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (((imm >> 1) & 0xF) << 8) | (((imm >> 11) & 1) << 7) | 0x63; x.off = imm; }
+  return w >>> 0;
+}
+function fmtRV(x) {
+  const r = n => 'x' + rvReg(n); const [f] = RV[x.op];
+  if (f === 'R') return `${x.op} ${r(x.rd)}, ${r(x.rs1)}, ${r(x.rs2)}`;
+  if (f === 'I') return `${x.op} ${r(x.rd)}, ${r(x.rs1)}, ${x.imm}`;
+  if (f === 'L') return `${x.op} ${r(x.rd)}, ${x.imm}(${r(x.rs1)})`;
+  if (f === 'S') return `${x.op} ${r(x.rs2)}, ${x.imm}(${r(x.rs1)})`;
+  return `${x.op} ${r(x.rs1)}, ${r(x.rs2)}, ${x.target}`;
+}
+function fieldsRV(w, fmt) {
+  const b = (hi, lo) => ((w >>> lo) & ((1 << (hi - lo + 1)) - 1)).toString(2).padStart(hi - lo + 1, '0');
+  const F = { R: [['funct7', 31, 25], ['rs2', 24, 20], ['rs1', 19, 15], ['funct3', 14, 12], ['rd', 11, 7], ['opcode', 6, 0]],
+    I: [['imm[11:0]', 31, 20], ['rs1', 19, 15], ['funct3', 14, 12], ['rd', 11, 7], ['opcode', 6, 0]],
+    S: [['imm[11:5]', 31, 25], ['rs2', 24, 20], ['rs1', 19, 15], ['funct3', 14, 12], ['imm[4:0]', 11, 7], ['opcode', 6, 0]],
+    B: [['imm[12|10:5]', 31, 25], ['rs2', 24, 20], ['rs1', 19, 15], ['funct3', 14, 12], ['imm[4:1|11]', 11, 7], ['opcode', 6, 0]] };
+  F.L = F.I; return F[fmt].map(([n, h, l]) => ({ n, v: b(h, l) }));
+}
+function lowerRV(ir) {
+  const labels = {}; let pc = 0; const ins = [];
+  for (const x of ir) { if (x.op === 'label') labels[x.name] = pc; else pc += 4; }
+  pc = 0; let pend = [];
+  ir.forEach((x, k) => {
+    if (x.op === 'label') { pend.push(x.name); return; }
+    const w = rvEncode(x, pc, labels);
+    ins.push({ addr: pc, labels: pend, asm: fmtRV(x), word: w, fmt: RV[x.op][0], note: x.note, line: x.line, src: ins.length, fields: fieldsRV(w, RV[x.op][0]), op: x.op }); pend = []; pc += 4;
+  });
+  return { ins, labels };
+}
+
+// ---------- MIPS32 (didáctico) ----------
+const MIPS_V = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 2, 3], MIPS_T = [8, 9, 10, 11, 12, 13, 14];
+const MN = ['$zero', '$at', '$v0', '$v1', '$a0', '$a1', '$a2', '$a3', '$t0', '$t1', '$t2', '$t3', '$t4', '$t5', '$t6', '$t7', '$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7', '$t8', '$t9', '$k0', '$k1', '$gp', '$sp', '$fp', '$ra'];
+const mReg = r => r === 'zero' ? 0 : r === 'at' ? 1 : r[0] === 'v' ? MIPS_V[+r.slice(1)] : MIPS_T[+r.slice(1)];
+function lowerMIPS(ir) {
+  const out = []; let src = 0;
+  const P = (o) => out.push(Object.assign({ src }, o));
+  const RF = { add: 0x20, sub: 0x22, and: 0x24, or: 0x25, xor: 0x26, slt: 0x2a, sltu: 0x2b };
+  const R = (op, rd, rs, rt) => P({ k: 'R', op, rd: mReg(rd), rs: mReg(rs), rt: mReg(rt), funct: RF[op] });
+  const NOP = () => P({ k: 'SH', op: 'nop', rd: 0, rt: 0, sh: 0, funct: 0 });
+  for (const x of ir) {
+    if (x.op === 'label') { out.push({ k: 'label', name: x.name }); continue; }
+    switch (x.op) {
+      case 'add': case 'sub': case 'and': case 'or': case 'xor': case 'slt': case 'sltu': R(x.op, x.rd, x.rs1, x.rs2); break;
+      case 'sll': case 'srl': case 'sra': P({ k: 'RV', op: x.op + 'v', rd: mReg(x.rd), rt: mReg(x.rs1), rs: mReg(x.rs2), funct: { sll: 4, srl: 6, sra: 7 }[x.op] }); break;
+      case 'slli': case 'srli': case 'srai': P({ k: 'SH', op: x.op.slice(0, -1), rd: mReg(x.rd), rt: mReg(x.rs1), sh: x.imm & 31, funct: { slli: 0, srli: 2, srai: 3 }[x.op] }); break;
+      case 'addi': P({ k: 'I', op: 'addi', opc: 8, rt: mReg(x.rd), rs: mReg(x.rs1), imm: x.imm }); break;
+      case 'andi': case 'xori': case 'ori':
+        if (x.imm >= 0) P({ k: 'I', op: x.op, opc: { andi: 0xC, xori: 0xE, ori: 0xD }[x.op], rt: mReg(x.rd), rs: mReg(x.rs1), imm: x.imm });
+        else { P({ k: 'I', op: 'addi', opc: 8, rt: 1, rs: 0, imm: x.imm, note: `${x.op} de MIPS extiende con ceros: se usa $at` }); R(x.op.slice(0, -1), x.rd, x.rs1, 'at'); }
+        break;
+      case 'slti': case 'sltiu': P({ k: 'I', op: x.op, opc: x.op === 'slti' ? 0xA : 0xB, rt: mReg(x.rd), rs: mReg(x.rs1), imm: x.imm }); break;
+      case 'lw': P({ k: 'I', op: 'lw', opc: 0x23, rt: mReg(x.rd), rs: mReg(x.rs1), imm: x.imm, mem: 1 }); break;
+      case 'sw': P({ k: 'I', op: 'sw', opc: 0x2b, rt: mReg(x.rs2), rs: mReg(x.rs1), imm: x.imm, mem: 1 }); break;
+      case 'beq': case 'bne': P({ k: 'B', op: x.op, opc: x.op === 'beq' ? 4 : 5, rs: mReg(x.rs1), rt: mReg(x.rs2), target: x.target }); NOP(); break;
+      case 'blt': case 'bge': P({ k: 'R', op: 'slt', rd: 1, rs: mReg(x.rs1), rt: mReg(x.rs2), funct: 0x2a, note: `pseudo ${x.op}` });
+        P({ k: 'B', op: x.op === 'blt' ? 'bne' : 'beq', opc: x.op === 'blt' ? 5 : 4, rs: 1, rt: 0, target: x.target }); NOP(); break;
+    }
+    src++;
+  }
+  const labels = {}; let pc = 0; for (const o of out) { if (o.k === 'label') labels[o.name] = pc; else pc += 4; }
+  pc = 0; const ins = []; let pend = [];
+  for (const o of out) {
+    if (o.k === 'label') { pend.push(o.name); continue; }
+    let w, asm, fields, n = i => MN[i];
+    const b = (v, len) => (v >>> 0 & ((1 << len) - 1)).toString(2).padStart(len, '0');
+    if (o.k === 'R' || o.k === 'RV') { w = (o.rs << 21) | (o.rt << 16) | (o.rd << 11) | o.funct; asm = o.k === 'R' ? `${o.op} ${n(o.rd)}, ${n(o.rs)}, ${n(o.rt)}` : `${o.op} ${n(o.rd)}, ${n(o.rt)}, ${n(o.rs)}`; fields = [['op', b(0, 6)], ['rs', b(o.rs, 5)], ['rt', b(o.rt, 5)], ['rd', b(o.rd, 5)], ['shamt', b(0, 5)], ['funct', b(o.funct, 6)]]; }
+    else if (o.k === 'SH') { w = (o.rt << 16) | (o.rd << 11) | (o.sh << 6) | o.funct; asm = o.op === 'nop' ? 'nop                # ranura de retardo' : `${o.op} ${n(o.rd)}, ${n(o.rt)}, ${o.sh}`; fields = [['op', b(0, 6)], ['rs', b(0, 5)], ['rt', b(o.rt, 5)], ['rd', b(o.rd, 5)], ['shamt', b(o.sh, 5)], ['funct', b(o.funct, 6)]]; }
+    else if (o.k === 'I') { w = (o.opc << 26) | (o.rs << 21) | (o.rt << 16) | (o.imm & 0xFFFF); asm = o.mem ? `${o.op} ${n(o.rt)}, ${o.imm}(${n(o.rs)})` : `${o.op} ${n(o.rt)}, ${n(o.rs)}, ${o.imm}`; fields = [['op', b(o.opc, 6)], ['rs', b(o.rs, 5)], ['rt', b(o.rt, 5)], ['imm', b(o.imm, 16)]]; }
+    else { const off = (labels[o.target] - (pc + 4)) >> 2; w = (o.opc << 26) | (o.rs << 21) | (o.rt << 16) | (off & 0xFFFF); asm = `${o.op} ${n(o.rs)}, ${n(o.rt)}, ${o.target}`; fields = [['op', b(o.opc, 6)], ['rs', b(o.rs, 5)], ['rt', b(o.rt, 5)], ['offset', b(off, 16)]]; }
+    ins.push({ addr: pc, labels: pend, asm, word: w >>> 0, note: o.note, src: o.src, fields: fields.map(([n, v]) => ({ n, v })) }); pend = []; pc += 4;
+  }
+  return { ins };
+}
+
+// ---------- ARMv7-M Thumb-2 (didáctico, todo en 32 bits) ----------
+const ARM_V = [4, 5, 6, 7, 8, 9, 10, 11], ARM_T = [0, 1, 2, 3], ZR = 12, SCR = 14;
+const AN = i => i === 14 ? 'lr' : i === 13 ? 'sp' : 'r' + i;
+function lowerARM(ir, nv, maxT) {
+  if (nv > ARM_V.length) throw new CErr(`ARM: el programa usa ${nv} variables y el mapeo didáctico solo tiene r4–r11 (8)`, 0);
+  const TP = ARM_T.concat(ARM_V.slice(nv));
+  if (maxT > TP.length) throw new CErr(`ARM: la expresión necesita ${maxT} temporales y solo quedan ${TP.length} registros libres (r0–r3 y r4–r11 sin usar)`, 0);
+  const aReg = r => r === 'zero' ? ZR : r[0] === 'v' ? ARM_V[+r.slice(1)] : TP[+r.slice(1)];
+  const out = []; let src = -1, loc = 0;
+  const P = o => out.push(Object.assign({ src }, o));
+  const hw = (a, b) => ({ a: a & 0xFFFF, b: b & 0xFFFF });
+  const movw = (rd, v, top) => { const i16 = v & 0xFFFF; const imm4 = i16 >> 12, i = (i16 >> 11) & 1, imm3 = (i16 >> 8) & 7, imm8 = i16 & 0xFF;
+    P({ asm: `${top ? 'MOVT' : 'MOVW'} ${AN(rd)}, #${top ? '0x' + i16.toString(16).toUpperCase() : (v & 0x8000 ? '0x' + i16.toString(16).toUpperCase() : i16)}`, enc: hw((top ? 0xF2C0 : 0xF240) | (i << 10) | imm4, (imm3 << 12) | (rd << 8) | imm8) }); };
+  const loadC = (rd, c) => { movw(rd, c & 0xFFFF); if ((c >>> 16) & 0xFFFF) movw(rd, (c >>> 16) & 0xFFFF, true); };
+  const dp = (name, base, rd, rn, rm) => P({ asm: `${name}.W ${AN(rd)}, ${AN(rn)}, ${AN(rm)}`, enc: hw(base | rn, (rd << 8) | rm) });
+  const mov = (rd, rm) => P({ asm: `MOV.W ${AN(rd)}, ${AN(rm)}`, enc: hw(0xEA4F, (rd << 8) | rm) });
+  const shI = (name, type, rd, rm, s) => { if (!s) return mov(rd, rm); P({ asm: `${name}.W ${AN(rd)}, ${AN(rm)}, #${s}`, enc: hw(0xEA4F, (((s >> 2) & 7) << 12) | (rd << 8) | ((s & 3) << 6) | (type << 4) | rm) }); };
+  const cmp = (rn, rm) => rm === ZR ? P({ asm: `CMP.W ${AN(rn)}, #0`, enc: hw(0xF1B0 | rn, 0x0F00) }) : P({ asm: `CMP.W ${AN(rn)}, ${AN(rm)}`, enc: hw(0xEBB0 | rn, 0x0F00 | rm) });
+  const COND = { EQ: 0, NE: 1, HS: 2, LO: 3, GE: 10, LT: 11 };
+  const bc = (c, target) => P({ br: c, target, asm: `B${c}.W ${target}` });
+  P({ asm: 'MOVW r12, #0', enc: hw(0xF240, (ZR << 8)), note: 'r12 = 0 (ARM no tiene registro cero)' });
+  for (const x of ir) {
+    if (x.op === 'label') { out.push({ label: x.name }); continue; }
+    src++;
+    const rd = x.rd && aReg(x.rd), rs1 = aReg(x.rs1 || 'zero'), rs2 = aReg(x.rs2 || 'zero');
+    switch (x.op) {
+      case 'add': rs1 === ZR ? mov(rd, rs2) : rs2 === ZR ? mov(rd, rs1) : dp('ADD', 0xEB00, rd, rs1, rs2); break;
+      case 'sub': rs1 === ZR ? P({ asm: `RSB.W ${AN(rd)}, ${AN(rs2)}, #0`, enc: hw(0xF1C0 | rs2, rd << 8) }) : dp('SUB', 0xEBA0, rd, rs1, rs2); break;
+      case 'and': dp('AND', 0xEA00, rd, rs1, rs2); break;
+      case 'or': dp('ORR', 0xEA40, rd, rs1, rs2); break;
+      case 'xor': dp('EOR', 0xEA80, rd, rs1, rs2); break;
+      case 'sll': case 'srl': case 'sra': { const nm = { sll: 'LSL', srl: 'LSR', sra: 'ASR' }[x.op]; P({ asm: `${nm}.W ${AN(rd)}, ${AN(rs1)}, ${AN(rs2)}`, enc: hw({ sll: 0xFA00, srl: 0xFA20, sra: 0xFA40 }[x.op] | rs1, 0xF000 | (rd << 8) | rs2) }); break; }
+      case 'slli': shI('LSL', 0, rd, rs1, x.imm & 31); break;
+      case 'srli': shI('LSR', 1, rd, rs1, x.imm & 31); break;
+      case 'srai': shI('ASR', 2, rd, rs1, x.imm & 31); break;
+      case 'addi':
+        if (rs1 === ZR) loadC(rd, x.imm);
+        else if (x.imm === 0) mov(rd, rs1);
+        else { const v = Math.abs(x.imm), i = (v >> 11) & 1, imm3 = (v >> 8) & 7, imm8 = v & 0xFF; P({ asm: `${x.imm > 0 ? 'ADDW' : 'SUBW'} ${AN(rd)}, ${AN(rs1)}, #${v}`, enc: hw((x.imm > 0 ? 0xF200 : 0xF2A0) | (i << 10) | rs1, (imm3 << 12) | (rd << 8) | imm8) }); }
+        break;
+      case 'andi': case 'xori': case 'ori': {
+        const nm = { andi: 'AND', xori: 'EOR', ori: 'ORR' }[x.op];
+        if (x.imm >= 0 && x.imm <= 255) P({ asm: `${nm}.W ${AN(rd)}, ${AN(rs1)}, #${x.imm}`, enc: hw({ andi: 0xF000, xori: 0xF080, ori: 0xF040 }[x.op] | rs1, (rd << 8) | x.imm) });
+        else if (x.op === 'xori' && x.imm === -1) P({ asm: `MVN.W ${AN(rd)}, ${AN(rs1)}`, enc: hw(0xEA6F, (rd << 8) | rs1) });
+        else { loadC(SCR, x.imm); dp(nm, { andi: 0xEA00, xori: 0xEA80, ori: 0xEA40 }[x.op], rd, rs1, SCR); }
+        break;
+      }
+      case 'slti': case 'sltiu': { const l = '.Lslt' + loc++; loadC(SCR, x.imm); cmp(rs1, SCR); movw(rd, 0); bc(x.op === 'slti' ? 'GE' : 'HS', l); movw(rd, 1); out.push({ label: l, local: 1 }); break; }
+      case 'slt': case 'sltu': { const l = '.Lslt' + loc++; cmp(rs1, rs2); movw(rd, 0); bc(x.op === 'slt' ? 'GE' : 'HS', l); movw(rd, 1); out.push({ label: l, local: 1 }); break; }
+      case 'lw': case 'sw': {
+        if (x.imm < 0 || x.imm > 4095) throw new CErr('ARM: desplazamiento de memoria fuera de rango', x.line);
+        const rt = x.op === 'lw' ? rd : rs2;
+        // La memoria de datos se direcciona desde sp (en el emulador sp = 0x20000000, SRAM de Cortex-M)
+        let base = 13;
+        if (rs1 !== ZR) { P({ asm: `ADD.W ${AN(SCR)}, sp, ${AN(rs1)}`, enc: hw(0xEB0D, (SCR << 8) | rs1), note: 'dirección = base de datos + índice' }); base = SCR; }
+        P({ asm: `${x.op === 'lw' ? 'LDR' : 'STR'}.W ${AN(rt)}, [${AN(base)}, #${x.imm}]`, enc: hw((x.op === 'lw' ? 0xF8D0 : 0xF8C0) | base, (rt << 12) | x.imm) }); break;
+      }
+      case 'beq': case 'bne': case 'blt': case 'bge': case 'bltu': case 'bgeu':
+        if (rs1 === ZR && rs2 === ZR && x.op === 'beq') { P({ b: 1, target: x.target, asm: `B.W ${x.target}` }); break; }
+        cmp(rs1, rs2);
+        bc({ beq: 'EQ', bne: 'NE', blt: 'LT', bge: 'GE', bltu: 'LO', bgeu: 'HS' }[x.op], x.target); break;
+    }
+  }
+  const labels = {}; let pc = 0; for (const o of out) { if (o.label) labels[o.label] = pc; else pc += 4; }
+  pc = 0; const ins = []; let pend = []; const locals = {};
+  const bits = v => v.toString(2).padStart(16, '0');
+  for (const o of out) {
+    if (o.label) { if (!o.local) pend.push(o.label); else locals[ins.length] = (locals[ins.length] || []).concat(o.label); continue; }
+    let enc = o.enc;
+    if (o.br || o.b) {
+      const off = labels[o.target] - (pc + 4);
+      if (o.br) { const S = (off >> 20) & 1, J2 = (off >> 19) & 1, J1 = (off >> 18) & 1, imm6 = (off >> 12) & 0x3F, imm11 = (off >> 1) & 0x7FF; enc = hw(0xF000 | (S << 10) | (COND[o.br] << 6) | imm6, 0x8000 | (J1 << 13) | (J2 << 11) | imm11); }
+      else { const S = (off >> 24) & 1, I1 = (off >> 23) & 1, I2 = (off >> 22) & 1, imm10 = (off >> 12) & 0x3FF, imm11 = (off >> 1) & 0x7FF, J1 = (1 - I1) ^ S, J2 = (1 - I2) ^ S; enc = hw(0xF000 | (S << 10) | imm10, 0x9000 | (J1 << 13) | (J2 << 11) | imm11); }
+    }
+    const exp = o.asm;
+    if (o.target && o.target.startsWith('.Lslt')) o.asm = o.asm.replace(o.target, '+4');
+    ins.push({ exp, addr: pc, labels: pend, asm: o.asm, word: ((enc.a << 16) | enc.b) >>> 0, hw: [enc.a, enc.b], note: o.note, src: o.src, fields: [{ n: 'hw1', v: bits(enc.a) }, { n: 'hw2', v: bits(enc.b) }] }); pend = []; pc += 4;
+  }
+  ins.forEach((x, k) => { x.locals = locals[k] || []; });
+  return { ins };
+}
+
+// ---------- Simulador ciclo a ciclo del TOP_1 segmentado (zip: procesador_segmentado_dependencias) ----------
+// Etapas IF | ID | EX | MEM | WB con IF_ID, ID_EX, EX_MEM, MEM_WB, hazard_unit, forwarding_unit,
+// forwarding_id, CMP_EQ_32 (saltos resueltos en ID), control_salto (flush) y banco escrito en flanco de bajada.
+const NOPW = 0x13;
+function decode(w) {
+  const opcode = w & 0x7F, rd = (w >>> 7) & 31, f3 = (w >>> 12) & 7, rs1 = (w >>> 15) & 31, rs2 = (w >>> 20) & 31, f7 = (w >>> 25) & 0x7F;
+  // alu_control (copia exacta de la lógica del zip)
+  const c = { alu_src: 0, alu_op: 0, wer: 0, wem: 0, imm_rd: 0, alu2_reg: 0, branch: 0, br_reg: 0 };
+  let type = 'NOP';
+  if (opcode === 0x33 || opcode === 0x13) {
+    c.wer = 1; if (opcode === 0x13) c.alu_src = 1; type = opcode === 0x33 ? 'R' : 'I';
+    c.alu_op = [opcode === 0x33 && (f7 & 0x20) ? 1 : 0, 5, 8, 9, 4, (f7 & 0x20) ? 7 : 6, 3, 2][f3];
+  } else if (opcode === 0x03) { type = 'L'; Object.assign(c, { alu_src: 1, wer: 1, alu2_reg: 1 }); }
+  else if (opcode === 0x23) { type = 'S'; Object.assign(c, { alu_src: 1, wem: 1, imm_rd: 1 }); }
+  else if (opcode === 0x63) { type = 'B'; c.alu_op = 1; c.branch = 1; c.br_reg = f3 === 1 ? 1 : 0; }
+  if (w === NOPW) type = 'NOP';
+  const sx = (v, b) => (v << (32 - b)) >> (32 - b);
+  const imm = sx((f7 << 5) | (c.imm_rd ? rd : rs2), 12);
+  const bimm = sx(((f7 >> 6) << 12) | ((rd & 1) << 11) | ((f7 & 0x3F) << 5) | ((rd >> 1) << 1), 13);
+  return { w, opcode, rd, f3, rs1, rs2, f7, c, type, imm, bimm };
+}
+function aluOp(op, A, B) {
+  const sh = B & 31;
+  switch (op) { case 0: return (A + B) | 0; case 1: return (A - B) | 0; case 2: return A & B; case 3: return A | B; case 4: return A ^ B;
+    case 5: return A << sh; case 6: return (A >>> sh) | 0; case 7: return A >> sh; case 8: return A < B ? 1 : 0; case 9: return (A >>> 0) < (B >>> 0) ? 1 : 0; }
+  return 0;
+}
+function simulate(words, maxCycles = 60000) {
+  const R = new Int32Array(32), M = new Int32Array(256), trace = [];
+  const fetch = pc => { const i = (pc >>> 2) & 255; return i < words.length ? words[i] : NOPW; };
+  let PC = 0, uid = 1, curF = 0;
+  const bubble = () => ({ d: decode(NOPW), tag: -1, uid: -1, do1: 0, do2: 0 });
+  let IFID = { pc: 0, w: NOPW, tag: -1, uid: -1 }, IDEX = bubble(), EXMEM = { d: decode(NOPW), tag: -1, uid: -1, res: 0, wdata: 0 }, MEMWB = { d: decode(NOPW), tag: -1, uid: -1, res: 0, mem: 0 };
+  let halted = false, drain = -1, stalls = 0, flushes = 0, retired = 0, fwdCount = 0;
+  const haltIdx = words.length - 1;
+  for (let cyc = 0; cyc < maxCycles; cyc++) {
+    const rec = { cyc };
+    // WB (flanco de bajada: escribe antes de que ID lea)
+    const wb = MEMWB.d.c, DIwb = wb.alu2_reg ? MEMWB.mem : MEMWB.res;
+    rec.WB = { tag: MEMWB.tag, uid: MEMWB.uid, type: MEMWB.d.type, wer: wb.wer, rd: MEMWB.d.rd, val: DIwb, alu2_reg: wb.alu2_reg };
+    if (wb.wer && MEMWB.d.rd) { rec.WB.regW = { r: MEMWB.d.rd, v: DIwb }; R[MEMWB.d.rd] = DIwb; }
+    if (MEMWB.tag >= 0 && MEMWB.d.type !== 'NOP') retired++;
+    // MEM
+    const mc = EXMEM.d.c, mi = (EXMEM.res >>> 2) & 255, memOut = M[mi];
+    const DImem = mc.alu2_reg ? memOut : EXMEM.res; // U33 → forwarding hacia ID
+    rec.MEM = { tag: EXMEM.tag, uid: EXMEM.uid, type: EXMEM.d.type, addr: EXMEM.res, read: memOut, wem: mc.wem, wdata: EXMEM.wdata, alu2_reg: mc.alu2_reg };
+    // EX
+    const xc = IDEX.d.c;
+    const exW = EXMEM.d.c.wer && EXMEM.d.rd, wbW = wb.wer && MEMWB.d.rd;
+    const fA = exW && EXMEM.d.rd === IDEX.rs1 ? 2 : wbW && MEMWB.d.rd === IDEX.rs1 ? 1 : 0;
+    const fB = exW && EXMEM.d.rd === IDEX.rs2 ? 2 : wbW && MEMWB.d.rd === IDEX.rs2 ? 1 : 0;
+    const pick = (f, v) => f === 2 ? EXMEM.res : f === 1 ? DIwb : v;
+    const A = pick(fA, IDEX.do1), Bf = pick(fB, IDEX.do2), B = xc.alu_src ? IDEX.d.imm : Bf;
+    const res = aluOp(xc.alu_op, A, B);
+    rec.EX = { tag: IDEX.tag, uid: IDEX.uid, type: IDEX.d.type, fA, fB, A, B, res, alu_src: xc.alu_src, alu_op: xc.alu_op, imm: IDEX.d.imm };
+    if (IDEX.tag >= 0 && (fA || fB) && IDEX.d.type !== 'NOP') { const useB = IDEX.d.type === 'R' || IDEX.d.type === 'S'; if (fA || (fB && useB)) fwdCount++; }
+    // ID
+    const d = decode(IFID.w), ic = d.c;
+    const do1 = R[d.rs1], do2 = R[d.rs2];
+    const usesRs2 = d.opcode === 0x33 || d.opcode === 0x23 || d.opcode === 0x63;
+    const dep = IDEX.d.c.wer && IDEX.d.rd && (IDEX.d.rd === d.rs1 || (usesRs2 && IDEX.d.rd === d.rs2));
+    const stall = dep && (IDEX.d.c.alu2_reg || ic.branch) ? 1 : 0;
+    const selA = EXMEM.d.c.wer && EXMEM.d.rd && EXMEM.d.rd === d.rs1 ? 1 : 0;
+    const selB = EXMEM.d.c.wer && EXMEM.d.rd && EXMEM.d.rd === d.rs2 ? 1 : 0;
+    const cA = selA ? DImem : do1, cB = selB ? DImem : do2, eq = cA === cB ? 1 : 0;
+    const cond = ic.br_reg ? 1 - eq : eq, take = ic.branch && cond && !stall ? 1 : 0;
+    const target = (IFID.pc + d.bimm) >>> 0;
+    rec.ID = { tag: IFID.tag, uid: IFID.uid, type: d.type, stall, take, selA: ic.branch ? selA : 0, selB: ic.branch ? selB : 0, cA, cB, eq, branch: ic.branch, target, c: ic, imm: d.imm, rd: d.rd, rs1: d.rs1, rs2: d.rs2 };
+    if (stall) stalls++;
+    // IF
+    const wIF = fetch(PC), pc4 = (PC + 4) >>> 0;
+    const tagIF = (PC >>> 2) < words.length ? PC >>> 2 : -1;
+    rec.IF = { tag: tagIF, uid: curF, type: decode(wIF).type, pc: PC, w: wIF, next: take ? target : pc4 };
+    rec.stall = stall; rec.take = take; rec.PC = PC;
+    rec.regs = null;
+    // --- flanco de subida ---
+    if (mc.wem) { rec.MEM.memW = { i: mi, v: EXMEM.wdata }; M[mi] = EXMEM.wdata; }
+    MEMWB = { d: EXMEM.d, tag: EXMEM.tag, uid: EXMEM.uid, res: EXMEM.res, mem: memOut };
+    EXMEM = { d: IDEX.d, tag: IDEX.tag, uid: IDEX.uid, res, wdata: Bf };
+    IDEX = stall ? bubble() : { d, tag: IFID.tag, uid: IFID.uid, do1, do2, rs1: d.rs1, rs2: d.rs2 };
+    if (take) { flushes++; IFID = { pc: 0, w: NOPW, tag: -1, uid: -1 }; rec.flushUid = curF; curF = uid++; }
+    else if (!stall) { IFID = { pc: PC, w: wIF, tag: tagIF, uid: curF }; curF = uid++; }
+    if (!stall) PC = take ? target : pc4;
+    trace.push(rec);
+    // fin: el halt (beq x0,x0,fin) llega a ID y se toma; luego se vacía el pipeline
+    if (drain < 0 && take && rec.ID.tag === haltIdx && target === haltIdx * 4) drain = 3;
+    else if (drain > 0 && --drain === 0) { halted = true; break; }
+  }
+  return { trace, R, M, halted, cycles: trace.length, stalls, flushes, fwd: fwdCount, instrs: retired };
+}
+
+// ---------- VHDL ----------
+const hex8 = w => (w >>> 0).toString(16).toUpperCase().padStart(8, '0');
+function vhdlROM(ins, isa, srcC) {
+  const ent = isa === 'rv' ? 'memoria_de_programa' : `memoria_de_programa_${isa === 'mips' ? 'mips' : 'arm'}`;
+  const nop = isa === 'rv' ? '00000013' : isa === 'mips' ? '00000000' : 'BF00BF00';
+  const nopc = isa === 'rv' ? 'nop (addi x0, x0, 0)' : isa === 'mips' ? 'nop (sll $zero,$zero,0)' : 'NOP; NOP (16 bits c/u)';
+  const w = String(ins.length - 1).length;
+  const lines = ins.map((x, i) => `        ${String(i).padStart(w + 1)} => x"${hex8(x.word)}",  -- ${x.labels.length ? x.labels.join(', ') + ': ' : ''}${x.asm.replace(/\s+#.*$/, '')}`);
+  const hdr = isa === 'rv' ? '-- Compatible con el TOP_1 segmentado (procesador_segmentado_dependencias):\n-- índice de palabra = PC(9 downto 2). Reemplaza src/memoria_de_programa.vhd'
+    : isa === 'mips' ? '-- ROM didáctica MIPS32. El TOP_1 del proyecto ejecuta solo RISC-V: esta ROM es de referencia.'
+    : '-- ROM didáctica ARMv7-M Thumb-2. Cada palabra = halfword1 & halfword2.\n-- El TOP_1 del proyecto ejecuta solo RISC-V: esta ROM es de referencia.';
+  const cmt = srcC.trim().split('\n').map(l => '--   ' + l).join('\n');
+  return `--------------------------------------------------------------------------------
+-- U8 : ${ent} (ROM de instrucciones, 256 palabras)
+${hdr}
+-- Generado a partir de:
+${cmt}
+--------------------------------------------------------------------------------
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity ${ent} is
+    port (
+        addr : in  std_logic_vector(31 downto 0);
+        dout : out std_logic_vector(31 downto 0)
+    );
+end ${ent};
+
+architecture rtl of ${ent} is
+    type rom_t is array (0 to 255) of std_logic_vector(31 downto 0);
+    constant ROM : rom_t := (
+${lines.join('\n')}
+        others => x"${nop}"   -- ${nopc}
+    );
+begin
+    -- direccionamiento por palabra: se ignoran los 2 bits menos significativos
+    dout <= ROM(to_integer(unsigned(addr(9 downto 2))));
+end rtl;
+`;
+}
+function vhdlTB(ins, isa, sim) {
+  if (isa !== 'rv') {
+    const ent = `memoria_de_programa_${isa === 'mips' ? 'mips' : 'arm'}`;
+    return `--------------------------------------------------------------------------------
+-- tb_${ent} : recorre la ROM y muestra cada palabra (no hay procesador ${isa === 'mips' ? 'MIPS' : 'ARM'} en el reporte)
+--------------------------------------------------------------------------------
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity tb_${ent} is
+end tb_${ent};
+
+architecture sim of tb_${ent} is
+    signal addr : std_logic_vector(31 downto 0) := (others => '0');
+    signal dout : std_logic_vector(31 downto 0);
+    type exp_t is array (0 to ${ins.length - 1}) of std_logic_vector(31 downto 0);
+    constant ESPERADO : exp_t := (
+${ins.map((x, i) => `        ${i} => x"${hex8(x.word)}"`).join(',\n')}
+    );
+begin
+    UUT : entity work.${ent} port map (addr => addr, dout => dout);
+
+    process
+    begin
+        for i in 0 to ${ins.length - 1} loop
+            addr <= std_logic_vector(to_unsigned(i * 4, 32));
+            wait for 10 ns;
+            assert dout = ESPERADO(i)
+                report "ROM(" & integer'image(i) & ") no coincide" severity error;
+        end loop;
+        report "Fin: ${ins.length} instrucciones verificadas" severity note;
+        wait;
+    end process;
+end sim;
+`;
+  }
+  const cycles = sim.cycles + 6;
+  const writes = []; sim.trace.forEach((t, k) => { if (t.MEM.memW) writes.push({ k, ...t.MEM.memW }); });
+  const ret = [...writes].reverse().find(t => t.i === 0);
+  const tail = ret ? `                assert ultimo_ret = x"${hex8(ret.v)}"
+                    report "mem[0] (return) esperado ${ret.v} (0x${hex8(ret.v)})" severity error;
+                report "OK: return = ${ret.v}" severity note;` : `                report "El programa no tiene return: revisa la memoria en la forma de onda" severity note;`;
+  return `--------------------------------------------------------------------------------
+-- tb_TOP_1 : testbench del procesador segmentado (IF-ID-EX-MEM-WB)
+--            del proyecto procesador_segmentado_dependencias (Active-HDL).
+-- Reloj de 10 ns y reset de 22 ns, igual que el tb_TOP_1 original.
+-- Simulador: ${sim.cycles} ciclos, ${sim.instrs} instrucciones, ${sim.stalls} stalls, ${sim.flushes} flush (CPI ${(sim.cycles / Math.max(sim.instrs, 1)).toFixed(2)}).
+-- Requiere VHDL-2008 (external names). En Active-HDL:
+--   Design > Settings > Compilation > VHDL > Standard: VHDL 2008.
+-- Si tu versión no lo soporta, borra el bloque "observa" y agrega al visor
+-- de formas de onda las señales internas listadas abajo.
+--------------------------------------------------------------------------------
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity tb_TOP_1 is
+end tb_TOP_1;
+
+architecture sim of tb_TOP_1 is
+    constant T      : time    := 10 ns;
+    constant CICLOS : integer := ${cycles};
+    signal clk   : std_logic := '0';
+    signal reset : std_logic := '1';
+    signal fin   : boolean   := false;
+
+    -- Copias de señales internas (agrégalas a la forma de onda)
+    signal pc_o, inst_if_o, inst_id_o : std_logic_vector(31 downto 0);
+    signal stall_o, flush_o           : std_logic;
+    signal fwd_a_o, fwd_b_o           : std_logic_vector(1 downto 0);
+begin
+    UUT : entity work.TOP_1 port map (clk => clk, reset => reset);
+
+    clk <= not clk after T / 2 when not fin else '0';
+
+    estimulo : process
+    begin
+        reset <= '1';
+        wait for 22 ns;
+        reset <= '0';
+        for i in 1 to CICLOS loop
+            wait until rising_edge(clk);
+        end loop;
+        fin <= true;
+        report "FIN DE SIMULACION" severity note;
+        wait;
+    end process;
+
+    -- Las external names se elaboran después de instanciar UUT
+    observa : block
+        alias s_pc      is <<signal .tb_TOP_1.UUT.BUS335  : std_logic_vector(31 downto 0)>>;  -- PC (U1)
+        alias s_inst_if is <<signal .tb_TOP_1.UUT.BUS338  : std_logic_vector(31 downto 0)>>;  -- ROM (U3)
+        alias s_inst_id is <<signal .tb_TOP_1.UUT.BUS2554 : std_logic_vector(31 downto 0)>>;  -- IF_ID (U4)
+        alias s_stall   is <<signal .tb_TOP_1.UUT.NET5834 : std_logic>>;                      -- hazard_unit (U26)
+        alias s_flush   is <<signal .tb_TOP_1.UUT.NET6558 : std_logic>>;                      -- take_branch (U5)
+        alias s_fwd_a   is <<signal .tb_TOP_1.UUT.BUS4807 : std_logic_vector(1 downto 0)>>;   -- forwarding_unit (U18)
+        alias s_fwd_b   is <<signal .tb_TOP_1.UUT.BUS4854 : std_logic_vector(1 downto 0)>>;
+        alias s_ad      is <<signal .tb_TOP_1.UUT.BUS5851 : std_logic_vector(31 downto 0)>>;  -- EX_MEM alu_res
+        alias s_wdata   is <<signal .tb_TOP_1.UUT.BUS3542 : std_logic_vector(31 downto 0)>>;  -- EX_MEM wdata
+        alias s_wem     is <<signal .tb_TOP_1.UUT.NET3554 : std_logic>>;                      -- EX_MEM wem
+    begin
+        pc_o <= s_pc;  inst_if_o <= s_inst_if;  inst_id_o <= s_inst_id;
+        stall_o <= s_stall;  flush_o <= s_flush;  fwd_a_o <= s_fwd_a;  fwd_b_o <= s_fwd_b;
+
+        -- Monitor: escrituras en MEMORIA_DATOS (etapa MEM)
+        monitor : process(clk, fin)
+            variable ultimo_ret : std_logic_vector(31 downto 0) := (others => '0');
+        begin
+            if rising_edge(clk) and reset = '0' then
+                if s_wem = '1' then
+                    report "SW  mem[" & integer'image(to_integer(unsigned(s_ad(9 downto 0)))) & "] <= "
+                         & integer'image(to_integer(signed(s_wdata))) severity note;
+                    if unsigned(s_ad) = 0 then
+                        ultimo_ret := s_wdata;
+                    end if;
+                end if;
+            end if;
+            if fin'event and fin then
+${tail}
+            end if;
+        end process;
+    end block;
+end sim;
+-- Escrituras esperadas según el simulador (${writes.length}):
+${writes.slice(0, 40).map(t => `--   ciclo ${t.k + 1}: mem[${t.i * 4}] <= ${t.v}`).join('\n')}${writes.length > 40 ? '\n--   …' : ''}
+`;
+}
+
+
+// ======================= VERIFICACIÓN =======================
+// 1) Intérprete de referencia: ejecuta el AST de C directamente (semántica de C con int de 32 bits)
+function interpret(ast, arrays, maxSteps = 3000000) {
+  const vars = {}, arr = {}; let steps = 0, ret = null;
+  for (const [n, a] of Object.entries(arrays)) arr[n] = new Int32Array(a.n);
+  const BRK = { b: 1 }, CNT = { c: 1 }, RET = { r: 1 };
+  const tick = () => { if (++steps > maxSteps) throw new CErr('El intérprete de referencia superó 3 000 000 de pasos (¿ciclo infinito?)', 0); };
+  const idx = (e) => { const a = arr[e.name], i = ev(e.i); if (i < 0 || i >= a.length) throw new CErr(`Índice ${i} fuera de ${e.name}[${a.length}] durante la ejecución`, e.line); return i; };
+  function ev(e) {
+    tick();
+    switch (e.k) {
+      case 'num': return e.v | 0;
+      case 'var': return (vars[e.name] || 0) | 0;
+      case 'idx': return arr[e.name][idx(e)];
+      case 'un': { const v = ev(e.e); return e.op === '-' ? (-v) | 0 : e.op === '~' ? ~v : (v ? 0 : 1); }
+      case 'bin': {
+        if (e.op === '&&') return ev(e.l) && ev(e.r) ? 1 : 0;
+        if (e.op === '||') return ev(e.l) || ev(e.r) ? 1 : 0;
+        const a = ev(e.l), b = ev(e.r);
+        switch (e.op) {
+          case '+': return (a + b) | 0; case '-': return (a - b) | 0; case '*': return Math.imul(a, b);
+          case '/': if (!b) throw new CErr('División entre cero durante la ejecución (comportamiento indefinido en C)', e.line); return (a / b) | 0;
+          case '%': if (!b) throw new CErr('Módulo entre cero durante la ejecución (comportamiento indefinido en C)', e.line); return (a % b) | 0;
+          case '&': return a & b; case '|': return a | b; case '^': return a ^ b; case '<<': return a << (b & 31); case '>>': return a >> (b & 31);
+          case '<': return +(a < b); case '>': return +(a > b); case '<=': return +(a <= b); case '>=': return +(a >= b); case '==': return +(a === b); case '!=': return +(a !== b);
+        }
+      }
+    }
+    return 0;
+  }
+  function run(s) {
+    tick();
+    switch (s.k) {
+      case 'block': for (const x of s.s) run(x); return;
+      case 'empty': return;
+      case 'decl': for (const it of s.items) { if (it.arr) { (it.init || []).forEach((ex, k) => { arr[it.name][k] = ev(ex); }); } else { if (!(it.name in vars)) vars[it.name] = 0; if (it.init) vars[it.name] = ev(it.init); } } return;
+      case 'assign': {
+        const cur = () => s.lv.k === 'var' ? (vars[s.lv.name] || 0) : arr[s.lv.name][idx(s.lv)];
+        const v = s.op ? ev({ k: 'bin', op: s.op, l: s.lv.k === 'var' ? { k: 'var', name: s.lv.name } : { k: 'idx', name: s.lv.name, i: s.lv.i, line: s.line }, r: s.e, line: s.line }) : ev(s.e);
+        if (s.lv.k === 'var') vars[s.lv.name] = v; else arr[s.lv.name][idx(s.lv)] = v; return;
+      }
+      case 'if': if (ev(s.c)) run(s.th); else if (s.el) run(s.el); return;
+      case 'while': case 'for':
+        if (s.k === 'for' && s.init) run(s.init);
+        while (!s.c || ev(s.c)) {
+          try { run(s.b); } catch (x) { if (x === BRK) break; if (x !== CNT) throw x; }
+          if (s.k === 'for' && s.step) run(s.step);
+        }
+        return;
+      case 'break': throw BRK;
+      case 'continue': throw CNT;
+      case 'return': ret = s.e ? ev(s.e) : null; throw RET;
+    }
+  }
+  try { run(ast); } catch (x) { if (x !== RET) throw x; }
+  return { ret, arr, vars, steps };
+}
+
+// 2) Emulador MIPS32 (decodifica las palabras generadas; con ranura de retardo)
+function emulateMIPS(words, maxSteps = 400000, tr = null) {
+  const R = new Int32Array(32), M = new Map(); let pc = 0, steps = 0, halted = false, delay = null;
+  const rd32 = a => M.get(a >>> 0) || 0;
+  while (steps < maxSteps) {
+    const i = pc >>> 2; if (i >= words.length) throw new Error(`MIPS: el PC salió del programa (0x${(pc >>> 0).toString(16)})`);
+    const w = words[i] >>> 0; steps++; const rec = tr ? { pc } : null; if (tr) tr.push(rec);
+    const op = w >>> 26, rs = (w >>> 21) & 31, rt = (w >>> 16) & 31, rd = (w >>> 11) & 31, sh = (w >>> 6) & 31, fn = w & 63, imm = (w << 16) >> 16, uimm = w & 0xFFFF;
+    let next = delay != null ? delay : pc + 4, newDelay = null; delay = null;
+    const set = (r, v) => { if (r) { R[r] = v | 0; if (rec) rec.r = [r, R[r]]; } };
+    if (op === 0) {
+      const A = R[rs], B = R[rt];
+      switch (fn) {
+        case 0x20: set(rd, A + B); break; case 0x22: set(rd, A - B); break; case 0x24: set(rd, A & B); break; case 0x25: set(rd, A | B); break; case 0x26: set(rd, A ^ B); break;
+        case 0x2a: set(rd, A < B ? 1 : 0); break; case 0x2b: set(rd, (A >>> 0) < (B >>> 0) ? 1 : 0); break;
+        case 0x00: set(rd, B << sh); break; case 0x02: set(rd, B >>> sh); break; case 0x03: set(rd, B >> sh); break;
+        case 0x04: set(rd, B << (A & 31)); break; case 0x06: set(rd, B >>> (A & 31)); break; case 0x07: set(rd, B >> (A & 31)); break;
+        default: throw new Error(`MIPS: funct 0x${fn.toString(16)} no soportado en 0x${pc.toString(16)}`);
+      }
+    } else switch (op) {
+      case 0x08: set(rt, R[rs] + imm); break; case 0x0A: set(rt, R[rs] < imm ? 1 : 0); break; case 0x0B: set(rt, (R[rs] >>> 0) < (imm >>> 0) ? 1 : 0); break;
+      case 0x0C: set(rt, R[rs] & uimm); break; case 0x0D: set(rt, R[rs] | uimm); break; case 0x0E: set(rt, R[rs] ^ uimm); break;
+      case 0x23: { const a = (R[rs] + imm) | 0; if (a & 3) throw new Error('MIPS: lw desalineado'); set(rt, rd32(a)); break; }
+      case 0x2B: { const a = (R[rs] + imm) | 0; if (a & 3) throw new Error('MIPS: sw desalineado'); M.set(a >>> 0, R[rt]); if (rec) rec.m = [a, R[rt]]; break; }
+      case 0x04: case 0x05: { const t = (R[rs] === R[rt]) === (op === 0x04); if (t) { newDelay = (pc + 4 + (imm << 2)) | 0; if (newDelay === pc) halted = true; } break; }
+      default: throw new Error(`MIPS: opcode 0x${op.toString(16)} no soportado en 0x${pc.toString(16)}`);
+    }
+    if (halted) { steps++; break; } // ejecuta la ranura de retardo (nop) y se detiene
+    pc = next; if (newDelay != null) delay = newDelay;
+  }
+  return { R, M, steps, halted, mem: a => M.get(a) || 0 };
+}
+
+// 3) Emulador ARMv7-M Thumb-2 (instrucciones de 32 bits que genera el compilador)
+function emulateARM(hws, maxSteps = 600000, tr = null) {
+  const R = new Int32Array(16), M = new Map(), SP0 = 0x20000000; R[13] = SP0;
+  let N = 0, Z = 0, C = 0, V = 0, pc = 0, steps = 0, halted = false;
+  const rd32 = a => M.get(a >>> 0) || 0;
+  const expandImm = (i, imm3, imm8) => { const v = (i << 11) | (imm3 << 8) | imm8; if ((v >> 10) === 0) { switch ((v >> 8) & 3) { case 0: return imm8; case 1: return (imm8 << 16) | imm8; case 2: return (imm8 << 24) | (imm8 << 8); default: return (imm8 << 24) | (imm8 << 16) | (imm8 << 8) | imm8; } } const un = 0x80 | (v & 0x7F), rot = v >> 7; return ((un >>> rot) | (un << (32 - rot))) | 0; };
+  const shiftC = (v, type, n) => { if (!n) return v; return type === 0 ? v << n : type === 1 ? (n >= 32 ? 0 : v >>> n) : type === 2 ? v >> Math.min(n, 31) : ((v >>> n) | (v << (32 - n))); };
+  const cond = c => [Z, !Z, C, !C, N, !N, V, !V, C && !Z, !C || Z, N === V, N !== V, !Z && N === V, Z || N !== V, 1][c];
+  const cmp = (a, b) => { const r = (a - b) | 0; N = r < 0 ? 1 : 0; Z = r === 0 ? 1 : 0; C = (a >>> 0) >= (b >>> 0) ? 1 : 0; V = (((a ^ b) & (a ^ r)) < 0) ? 1 : 0; };
+  const bad = () => { throw new Error(`ARM: instrucción ${hws[pc >> 1].toString(16).toUpperCase()} ${hws[(pc >> 1) + 1].toString(16).toUpperCase()} no soportada en 0x${pc.toString(16)}`); };
+  while (steps < maxSteps) {
+    const k = pc >> 1; if (k + 1 >= hws.length + 1 || hws[k] === undefined) throw new Error(`ARM: el PC salió del programa (0x${pc.toString(16)})`);
+    const h1 = hws[k], h2 = hws[k + 1]; steps++; const rec = tr ? { pc } : null; if (tr) tr.push(rec);
+    if ((h1 >>> 11) < 0x1D) bad(); // solo 32 bits
+    let npc = pc + 4;
+    const Rn = h1 & 15, Rd = (h2 >> 8) & 15, Rm = h2 & 15, Rt = (h2 >> 12) & 15;
+    const i = (h1 >> 10) & 1, imm3 = (h2 >> 12) & 7, imm8 = h2 & 0xFF;
+    const set = (r, v) => { R[r] = v | 0; if (rec) rec.r = [r, R[r]]; };
+    if ((h1 & 0xFBF0) === 0xF240 || (h1 & 0xFBF0) === 0xF2C0) { // MOVW / MOVT
+      const v = ((h1 & 15) << 12) | (i << 11) | (imm3 << 8) | imm8;
+      if (h1 & 0x80) set(Rd, (R[Rd] & 0xFFFF) | (v << 16)); else set(Rd, v);
+    } else if ((h1 & 0xFBF0) === 0xF200 || (h1 & 0xFBF0) === 0xF2A0) { // ADDW / SUBW
+      const v = (i << 11) | (imm3 << 8) | imm8; set(Rd, (h1 & 0xFBF0) === 0xF200 ? R[Rn] + v : R[Rn] - v);
+    } else if ((h1 & 0xF800) === 0xF000 && !(h2 & 0x8000)) { // procesamiento de datos con inmediato modificado
+      const op = (h1 >> 5) & 15, S = (h1 >> 4) & 1, imm = expandImm(i, imm3, imm8);
+      if (op === 0) set(Rd, R[Rn] & imm); else if (op === 2) set(Rd, R[Rn] | imm); else if (op === 4) set(Rd, R[Rn] ^ imm);
+      else if (op === 13 && S && Rd === 15) cmp(R[Rn], imm); else if (op === 14) set(Rd, imm - R[Rn]); else bad();
+    } else if ((h1 & 0xFE00) === 0xEA00 || (h1 & 0xFE00) === 0xEB00) { // procesamiento de datos con registro desplazado
+      const op = (h1 >> 5) & 15, S = (h1 >> 4) & 1, type = (h2 >> 4) & 3, n = (imm3 << 2) | ((h2 >> 6) & 3);
+      const B = shiftC(R[Rm], type, n), A = R[Rn];
+      if (op === 0) set(Rd, A & B); else if (op === 2 && Rn === 15) set(Rd, B); else if (op === 2) set(Rd, A | B);
+      else if (op === 3 && Rn === 15) set(Rd, ~B); else if (op === 4) set(Rd, A ^ B); else if (op === 8) set(Rd, A + B);
+      else if (op === 13 && S && Rd === 15) cmp(A, B); else if (op === 13) set(Rd, A - B); else bad();
+    } else if ((h1 & 0xFF80) === 0xFA00 && (h2 & 0xF0F0) === 0xF000) { // LSL/LSR/ASR registro
+      const type = (h1 >> 5) & 3, n = R[Rm] & 255; set(Rd, type === 0 ? (n >= 32 ? 0 : R[Rn] << n) : type === 1 ? (n >= 32 ? 0 : R[Rn] >>> n) : R[Rn] >> Math.min(n, 31));
+    } else if ((h1 & 0xFFF0) === 0xF8D0 || (h1 & 0xFFF0) === 0xF8C0) { // LDR.W / STR.W imm12
+      const a = (R[Rn] + (h2 & 0xFFF)) | 0; if (a & 3) throw new Error('ARM: acceso desalineado');
+      if ((h1 & 0xFFF0) === 0xF8D0) set(Rt, rd32(a)); else { M.set(a >>> 0, R[Rt]); if (rec) rec.m = [a - SP0, R[Rt]]; }
+    } else if ((h1 & 0xF800) === 0xF000 && (h2 & 0xD000) === 0x8000) { // B<c>.W T3
+      const S = (h1 >> 10) & 1, c = (h1 >> 6) & 15, imm6 = h1 & 63, J1 = (h2 >> 13) & 1, J2 = (h2 >> 11) & 1, imm11 = h2 & 0x7FF;
+      let off = (S << 20) | (J2 << 19) | (J1 << 18) | (imm6 << 12) | (imm11 << 1); off = (off << 11) >> 11;
+      if (cond(c)) npc = pc + 4 + off;
+    } else if ((h1 & 0xF800) === 0xF000 && (h2 & 0xD000) === 0x9000) { // B.W T4
+      const S = (h1 >> 10) & 1, imm10 = h1 & 0x3FF, J1 = (h2 >> 13) & 1, J2 = (h2 >> 11) & 1, imm11 = h2 & 0x7FF;
+      const I1 = 1 - (J1 ^ S), I2 = 1 - (J2 ^ S);
+      let off = (S << 24) | (I1 << 23) | (I2 << 22) | (imm10 << 12) | (imm11 << 1); off = (off << 7) >> 7;
+      npc = pc + 4 + off; if (npc === pc) { halted = true; if (rec) rec.f = [N, Z, C, V]; break; }
+    } else bad();
+    if (rec) rec.f = [N, Z, C, V];
+    pc = npc;
+  }
+  return { R, M, steps, halted, mem: a => M.get((SP0 + a) >>> 0) || 0 };
+}
+
+
+// Emulador RISC-V RV32I secuencial (una instrucción a la vez, como RARS)
+function emulateRV(words, maxSteps = 400000, tr = null) {
+  const R = new Int32Array(32), M = new Map(); let pc = 0, steps = 0, halted = false;
+  while (steps < maxSteps) {
+    const i = pc >>> 2; if (i >= words.length) throw new Error(`RISC-V: el PC salió del programa (0x${pc.toString(16)})`);
+    const w = words[i] | 0; steps++; const rec = tr ? { pc } : null; if (tr) tr.push(rec);
+    const op = w & 0x7F, rd = (w >>> 7) & 31, f3 = (w >>> 12) & 7, rs1 = (w >>> 15) & 31, rs2 = (w >>> 20) & 31, f7 = w >>> 25;
+    const A = R[rs1], B = R[rs2], immI = w >> 20, immS = ((w >> 25) << 5) | rd;
+    const immB = (((w >> 31) << 12) | (((w >>> 7) & 1) << 11) | (((w >>> 25) & 0x3F) << 5) | (((w >>> 8) & 0xF) << 1));
+    const set = v => { if (rd) { R[rd] = v | 0; if (rec) rec.r = [rd, R[rd]]; } };
+    let npc = pc + 4;
+    const alu = (x, y, sub, alt) => { switch (f3) { case 0: return sub ? x - y : x + y; case 1: return x << (y & 31); case 2: return x < y ? 1 : 0; case 3: return (x >>> 0) < (y >>> 0) ? 1 : 0; case 4: return x ^ y; case 5: return alt ? x >> (y & 31) : x >>> (y & 31); case 6: return x | y; default: return x & y; } };
+    if (op === 0x33) set(alu(A, B, f7 & 0x20, f7 & 0x20));
+    else if (op === 0x13) set(alu(A, immI, 0, f7 & 0x20));
+    else if (op === 0x03) { const a = (A + immI) | 0; set(M.get(a >>> 0) || 0); }
+    else if (op === 0x23) { const a = (A + immS) | 0; M.set(a >>> 0, B); if (rec) rec.m = [a, B]; }
+    else if (op === 0x63) { const t = [A === B, A !== B, 0, 0, A < B, A >= B, (A >>> 0) < (B >>> 0), (A >>> 0) >= (B >>> 0)][f3]; if (t) npc = (pc + immB) | 0; if (t && npc === pc) { halted = true; break; } }
+    else throw new Error(`RISC-V: opcode ${op.toString(2)} no soportado en 0x${pc.toString(16)}`);
+    pc = npc;
+  }
+  return { R, M, steps, halted, mem: a => M.get(a) || 0 };
+}
+
+// Ejecuta todo y compara contra el intérprete de C
+function verify(src, res) {
+  const out = { rows: [], ok: true };
+  let ref = null;
+  try { ref = interpret(parse(src), res.cg.arrays); } catch (e) { out.refErr = e.message; }
+  const arrs = Object.entries(res.cg.arrays);
+  const check = (name, getMem, steps, halted, err, unit) => {
+    const row = { name, steps, unit, halted, err };
+    if (err) { row.ok = false; out.ok = false; out.rows.push(row); return; }
+    row.ret = ref && ref.ret != null ? getMem(0) : null;
+    row.retOk = !ref || ref.ret == null || getMem(0) === ref.ret;
+    let bad = 0, tot = 0;
+    if (ref) for (const [n, a] of arrs) for (let k = 0; k < a.n; k++) { tot++; if (getMem(a.base + 4 * k) !== ref.arr[n][k]) bad++; }
+    row.memTot = tot; row.memBad = bad;
+    row.ok = halted && row.retOk && !bad; if (!row.ok) out.ok = false;
+    out.rows.push(row);
+  };
+  out.ref = ref;
+  // RISC-V (pipeline del zip)
+  const sim = res.sim; const mv = new Map(); sim.trace.forEach(t => { if (t.MEM.memW) mv.set(t.MEM.memW.i * 4, t.MEM.memW.v); });
+  check('RISC-V · pipeline del zip', a => mv.get(a) || 0, sim.cycles, sim.halted, null, 'ciclos');
+  try { const e = emulateRV(res.rv.ins.map(x => x.word)); check('RISC-V · emulador secuencial', e.mem, e.steps, e.halted, e.halted ? null : 'no llegó al halt', 'instr.'); } catch (e) { check('RISC-V · emulador secuencial', null, 0, false, e.message, 'instr.'); }
+  try { const e = emulateMIPS(res.mips.ins.map(x => x.word)); check('MIPS32 · emulador', e.mem, e.steps, e.halted, e.halted ? null : 'no llegó al halt', 'instr.'); }
+  catch (e) { check('MIPS32 · emulador', null, 0, false, e.message, 'instr.'); }
+  if (res.arm) { try { const e = emulateARM(res.arm.ins.flatMap(x => x.hw)); check('ARMv7-M · emulador', e.mem, e.steps, e.halted, e.halted ? null : 'no llegó al halt', 'instr.'); } catch (e) { check('ARMv7-M · emulador', null, 0, false, e.message, 'instr.'); } }
+  else out.rows.push({ name: 'ARMv7-M · emulador', err: res.armErr, ok: false });
+  return out;
+}
+
+// ======================= ARCHIVOS PARA EMULADORES EXTERNOS =======================
+function exportASM(isa, res, src) {
+  const cmt = (p) => src.trim().split('\n').map(l => p + '   ' + l).join('\n');
+  const arrs = Object.entries(res.cg.arrays).map(([n, a]) => `${n}[${a.n}] en ${a.base}`).join(', ') || 'ninguno';
+  if (isa === 'rv') {
+    const L = res.rv.ins; const body = [];
+    L.forEach((x, k) => { if (k === L.length - 1) return; x.labels.forEach(l => body.push(`${l}:`)); body.push(`    ${x.asm}`); });
+    const finLab = L[L.length - 1].labels.join(':\n') || 'fin';
+    return `# ============================================================
+#  Programa RISC-V (RV32I) para RARS 1.6
+#  Generado por el compilador C -> VHDL (procesador segmentado)
+#  Código C original:
+${cmt('#')}
+#
+#  ANTES DE ENSAMBLAR, en RARS:
+#    Settings > Memory Configuration > "Compact, Data at Address 0"
+#  El programa usa direcciones absolutas desde x0 (como el procesador del zip):
+#    mem[0] = valor de return; arreglos: ${arrs}
+#  Al terminar imprime mem[0] en la consola y sale con ecall 10.
+# ============================================================
+        .data
+mem:    .space 1024                 # memoria de datos (direcciones 0..1023)
+
+        .text
+        .globl main
+main:
+${body.join('\n')}
+${finLab}:
+    lw   a0, 0(x0)                  # resultado (return)
+    li   a7, 1                      # imprime entero
+    ecall
+    li   a7, 10                     # termina
+    ecall
+`;
+  }
+  if (isa === 'mips') {
+    const L = res.mips.ins; const body = [];
+    const cut = L.length - 2; // quita "beq $zero,$zero,fin" + nop
+    L.forEach((x, k) => { if (k >= cut) return; x.labels.forEach(l => body.push(`${l}:`)); body.push(`        ${x.asm.replace(/\s+#.*$/, '')}`); });
+    const finLab = L[cut].labels.join(':\n') || 'fin';
+    return `# ============================================================
+#  Programa MIPS32 para MARS 4.5
+#  Generado por el compilador C -> VHDL (procesador segmentado)
+#  Código C original:
+${cmt('#')}
+#
+#  ANTES DE ENSAMBLAR, en MARS:
+#    Settings > Memory Configuration > "Compact, Data at Address 0"
+#    (opcional) Settings > Delayed Branching: el código ya trae un nop
+#    en cada ranura de retardo, así que funciona activado o no.
+#  Memoria: mem[0] = valor de return; arreglos: ${arrs}
+#  Al terminar imprime mem[0] y sale con syscall 10.
+# ============================================================
+        .data
+mem:    .space 1024                 # memoria de datos (direcciones 0..1023)
+
+        .text
+        .globl main
+main:
+${body.join('\n')}
+${finLab}:
+        lw    $a0, 0($zero)         # resultado (return)
+        li    $v0, 1                # print_int
+        syscall
+        li    $v0, 10               # exit
+        syscall
+`;
+  }
+  const L = res.arm.ins; const body = [];
+  L.forEach(x => { x.labels.forEach(l => body.push(`${l}:`)); x.locals.forEach(l => body.push(`${l}:`)); body.push(`        ${x.exp}`); });
+  return `@ ============================================================
+@  Programa ARMv7-M (Thumb-2) para QEMU (Cortex-M3, placa lm3s6965evb)
+@  Generado por el compilador C -> VHDL (procesador segmentado)
+@  Código C original:
+${cmt('@')}
+@
+@  Ensamblar y ejecutar (GNU Arm Embedded Toolchain + QEMU):
+@    arm-none-eabi-as -mcpu=cortex-m3 -mthumb programa_arm.s -o programa.o
+@    arm-none-eabi-ld -Ttext=0x0 -Tbss=0x20000000 programa.o -o programa.elf
+@    qemu-system-arm -M lm3s6965evb -nographic -kernel programa.elf -S -s
+@  En otra terminal:
+@    arm-none-eabi-gdb programa.elf -ex "target remote :1234" -ex "continue"
+@    (Ctrl+C cuando llegue a "fin") y luego:  x/1dw 0x20000000
+@  Memoria de datos: sp apunta a "datos" (0x20000000); mem[0] = return;
+@  arreglos: ${arrs}
+@ ============================================================
+        .syntax unified
+        .cpu cortex-m3
+        .thumb
+
+        .section .vectors, "a"
+        .word   datos + 2048            @ SP inicial (fin de la RAM usada)
+        .word   reset + 1               @ vector de reset (bit 0 = Thumb)
+
+        .bss
+        .align  2
+datos:  .space  2048                    @ 1024 bytes de datos + pila
+
+        .text
+        .thumb_func
+        .global reset
+reset:
+        ldr     sp, =datos              @ base de la memoria de datos
+${body.join('\n')}
+        .ltorg
+`;
+}
+
+function compile(src) {
+  const ast = parse(src);
+  const cg = codegen(ast);
+  const rv = lowerRV(cg.ir);
+  const mips = lowerMIPS(cg.ir);
+  let arm = null, armErr = null;
+  try { arm = lowerARM(cg.ir, cg.nv, cg.maxT); } catch (e) { armErr = e.message; }
+  const sim = simulate(rv.ins.map(x => x.word));
+  return { cg, rv, mips, arm, armErr, sim };
+}
+const regName = n => 'x' + n;
+return { compile, parse, lex, simulate, vhdlROM, vhdlTB, hex8, CErr, RV_V, RV_T, rvReg, fieldsRV, interpret, emulateMIPS, emulateARM, emulateRV, verify, exportASM };
+})();
+if (typeof module !== 'undefined') module.exports = CORE;
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hex8 = CORE.hex8;
+const OKX = [
+  ['Fibonacci en arreglo', 'guarda la serie en memoria, como la ROM del zip', 'int main() { int f[10]; int a = 0; int b = 1; int i; for (i = 0; i < 10; i++) { f[i] = a; int s = a + b; a = b; b = s; } return f[9]; }'],
+  ['Collatz n = 5000', 'constante grande armada con addi + slli', 'int main() { int n = 5000; int pasos = 0; int max = n; while (n > 1) { if (n & 1) { n = (n << 1) + n + 1; } else { n = n >> 1; } pasos++; if (n > max) { max = n; } } return pasos; }'],
+  ['Factorial con *', 'a × b se resuelve con sumas y corrimientos', 'int main() { int f = 1; int i; for (i = 2; i <= 7; i++) { f = f * i; } return f; }'],
+  ['Multiplicar por constante', 'x × 10 = (x << 3) + (x << 1)', 'int main() { int x = 37; int y = x * 10; int z = x * -4; return y + z; }'],
+  ['División y módulo', '÷ y % con restas y corrimientos', 'int main() { int a = 1000; int b = 7; int q = a / b; int r = a % b; int m = a / 8; return q * 100 + r + m; }'],
+  ['MCD de Euclides', 'solo restas y comparaciones', 'int main() { int a = 252; int b = 105; while (a != b) { if (a > b) { a = a - b; } else { b = b - a; } } return a; }'],
+  ['Ordenamiento burbuja', 'lw/sw con riesgos de carga', 'int main() { int v[6] = {5, -1, 9, 3, 7, 0}; int i; int j; for (i = 0; i < 5; i++) { for (j = 0; j < 5 - i; j++) { if (v[j] > v[j + 1]) { int t = v[j]; v[j] = v[j + 1]; v[j + 1] = t; } } } return v[0]; }'],
+  ['Suma y mayor de un arreglo', 'recorrido con índice variable', 'int main() { int v[5] = {7, -3, 12, 5, 9}; int suma = 0; int mayor = v[0]; int i; for (i = 0; i < 5; i++) { suma += v[i]; if (v[i] > mayor) { mayor = v[i]; } } v[4] = suma; return mayor; }'],
+  ['Contar bits en 1', 'andi y srli en un ciclo', 'int main() { int x = 0x5A3C; int c = 0; while (x != 0) { c += x & 1; x = x >> 1; } return c; }'],
+  ['Riesgo de carga (lw → uso)', 'muestra el stall de la hazard_unit', 'int main() { int v[3] = {4, 9, 2}; int s = v[0] + v[1]; int t = v[2] + s; return t; }'],
+  ['Potencias de 2', 'corrimientos a la izquierda', 'int main() { int p = 1; int i; for (i = 0; i < 10; i++) { p = p << 1; } return p; }'],
+  ['Suma simple', 'el ejemplo mínimo', 'int main() { int x = 5; int y = 3; int z = x + y; return z; }']
+];
+const BADX = [
+  ['Llamada a función', 'no hay JAL/JALR', 'int main() { int x = abs(-5); return x; }'],
+  ['Función auxiliar', 'solo se permite main', 'int doble(int x) { return x + x; } int main() { return doble(4); }'],
+  ['Punto flotante', 'solo enteros int', 'int main() { float r = 2.5; return 0; }'],
+  ['Tipo char', 'solo int de 32 bits', 'int main() { char c = 65; return c; }'],
+  ['Punteros', 'sin direcciones', 'int main() { int a = 3; int *p = &a; return *p; }'],
+  ['switch', 'usa if / else', 'int main() { int a = 2; switch (a) { case 2: a = 5; } return a; }'],
+  ['do-while', 'usa while o for', 'int main() { int i = 0; do { i++; } while (i < 3); return i; }'],
+  ['printf', 'sin biblioteca ni cadenas', 'int main() { printf("hola"); return 0; }'],
+  ['Operador ternario', 'usa if / else', 'int main() { int a = 4; int b = a > 3 ? 1 : 0; return b; }'],
+  ['Arreglo 2D', 'solo arreglos de una dimensión', 'int main() { int m[2][2]; return 0; }'],
+  ['Variable sin declarar', 'error semántico', 'int main() { int a = b + 1; return a; }'],
+  ['División entre cero', 'detectada al compilar', 'int main() { int a = 10; return a / 0; }']
+];
+$('exl').innerHTML = `<h3>Se acepta</h3>${OKX.map((x, i) => `<button data-ok="${i}">${esc(x[0])}<small>${esc(x[1])}</small></button>`).join('')}<h3 class="no">Se rechaza</h3>${BADX.map((x, i) => `<button data-bad="${i}">${esc(x[0])}<small>${esc(x[1])}</small></button>`).join('')}`;
+$('exl').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const x = b.dataset.ok != null ? OKX[b.dataset.ok] : BADX[b.dataset.bad]; loadCode(x[2]); $('src').focus(); });
+
+const ISA_NAME = { rv: 'RISC-V (procesador del zip)', mips: 'MIPS32 didáctico', arm: 'ARMv7-M Thumb-2 didáctico' };
+const COL = { R: 'var(--R)', I: 'var(--I)', L: 'var(--L)', S: 'var(--S)', B: 'var(--B)', NOP: '#94a3b8' };
+const HEXC = { R: '#2563eb', I: '#059669', L: '#d97706', S: '#c026d3', B: '#ea580c', NOP: '#cbd5e1' };
+let S = { isa: 'rv', res: null, step: 0, timer: null, vt: 'rom', hm: 'b', am: 'l', err: null };
+try { const sv = JSON.parse(localStorage.getItem('c2vhdl2') || '{}'); if (sv.isa) S.isa = sv.isa; if (sv.src) $('src').value = sv.src.trim().includes('\n') ? sv.src : pretty(sv.src); } catch (e) {}
+if (!$('src').value) $('src').value = pretty(OKX[0][2]);
+
+// ---------- Vistas ----------
+function route() {
+  const v = location.hash === '#camino-datos' ? 'D' : location.hash === '#emulador' ? 'E' : 'C';
+  ['C', 'D', 'E'].forEach(k => { $('v' + k).hidden = k !== v; if (k === v) $('nav' + k).setAttribute('aria-current', 'page'); else $('nav' + k).removeAttribute('aria-current'); });
+  if (v !== 'D') stop(); else if (S.res) show();
+  if (v !== 'E') emStop(); else emRender();
+  window.scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+
+// ---------- Diagrama ----------
+const BL = [
+  ['C4', 40, 150, 56, 34, 'CONST_4', 'U27', [['4', 90, 171, 'end']]],
+  ['SUMPC', 120, 135, 70, 70, 'sumador', 'U2', [['b', 124, 163], ['a', 124, 193], ['+4', 186, 173, 'end']], { np: [158, 150] }],
+  ['MUXPC', 40, 290, 50, 90, 'MUX2_32', 'U30', [['d0', 44, 313], ['d1', 44, 363], ['sel', 65, 302, 'middle']], { rot: 1 }],
+  ['PC', 115, 300, 60, 70, 'PC', 'U1', [['en', 145, 312, 'middle'], ['in', 119, 338], ['out', 171, 338, 'end']], { np: [145, 362] }],
+  ['IMEM', 100, 450, 110, 70, 'memoria_de_programa', 'U3', [['addr', 104, 500], ['dout', 206, 500, 'end']], { np: [155, 472], sm: 1 }],
+  ['ADDB', 285, 220, 70, 50, 'sumador', 'U23', [['a', 289, 248], ['b', 320, 266, 'middle'], ['y', 320, 231, 'middle']]],
+  ['OSE', 285, 300, 70, 40, 'Order_Sign_Ext', 'U11', []],
+  ['HAZ', 420, 78, 130, 70, 'hazard_unit', 'U26', [['stall', 546, 98, 'end'], ['ID/EX', 546, 133, 'end'], ['id', 424, 115]], { np: [472, 100] }],
+  ['CS', 700, 74, 100, 70, 'control_salto', 'U5', [['stall', 704, 104], ['branch', 704, 124], ['cond', 750, 140, 'middle'], ['no_stall', 796, 104, 'end'], ['take', 796, 124, 'end']], { np: [750, 89] }],
+  ['CTRL', 440, 170, 120, 140, 'alu_control', 'U7', [['opcode', 444, 193], ['funct3', 444, 213], ['funct7', 444, 233], ['EX/MEM/WB', 556, 224, 'end'], ['branch', 556, 283, 'end'], ['br_reg', 556, 301, 'end'], ['imm_rd', 500, 306, 'middle']], { np: [492, 262] }],
+  ['DEC', 290, 420, 95, 170, 'decodificador', 'U6', [['input', 294, 488], ['opcode', 381, 443, 'end'], ['funct3', 381, 465, 'end'], ['funct7', 381, 487, 'end'], ['rd', 381, 509, 'end'], ['rs1', 381, 531, 'end'], ['rs2', 381, 553, 'end'], ['rs/rd', 381, 578, 'end']], { np: [330, 433], sm: 1 }],
+  ['REGS', 460, 380, 120, 170, 'Banco_de_registros', 'U8', [['a1', 464, 413], ['a2', 464, 433], ['do1', 576, 413, 'end'], ['do2', 576, 453, 'end'], ['ad', 576, 503, 'end'], ['di', 576, 523, 'end'], ['we', 576, 543, 'end']]],
+  ['MUXA_ID', 640, 300, 40, 40, 'MUX2', 'U31', [], { sm: 1 }],
+  ['MUXB_ID', 640, 350, 40, 40, 'MUX2', 'U32', [], { sm: 1 }],
+  ['CMP', 700, 300, 60, 90, 'CMP_EQ_32', 'U10', [['EQ', 756, 322, 'end'], ['NE', 756, 380, 'end']], { rot: 1 }],
+  ['MBR', 780, 300, 60, 70, 'mux_branch', 'U28', [], { sm: 1 }],
+  ['FWDID', 730, 470, 110, 60, 'forwarding_id', 'U29', [['a', 750, 482, 'middle'], ['b', 775, 482, 'middle']], { np: [785, 512] }],
+  ['MIMM', 300, 600, 60, 50, 'MUX_IMM', 'U9', [['RD', 315, 612, 'middle'], ['RS2', 345, 612, 'middle']]],
+  ['CAT', 400, 620, 75, 45, 'concatenar', 'U12', [['B', 437, 632, 'middle']], { np: [440, 656], sm: 1 }],
+  ['SEXT', 510, 622, 90, 40, 'Sign_Extend', 'U15', []],
+  ['MUXA', 935, 370, 45, 75, 'mux3', 'U22', [['00', 939, 388], ['01', 939, 408], ['10', 939, 428]], { rot: 1, rx: 970 }],
+  ['MUXB', 935, 470, 45, 75, 'mux3', 'U25', [['00', 939, 488], ['01', 939, 508], ['10', 939, 528]], { rot: 1, rx: 970 }],
+  ['MEXT', 1000, 480, 50, 60, 'MUX_EXTEND', 'U16', [], { rot: 1, sm: 1 }],
+  ['ALU', 1070, 380, 65, 150, 'ALU', 'U17', [['A', 1074, 410], ['B', 1074, 513], ['op', 1102, 392, 'middle'], ['res', 1131, 470, 'end']], { np: [1102, 445] }],
+  ['FWD', 960, 630, 130, 55, 'forwarding_unit', 'U18', [['fwd_b', 975, 642, 'middle'], ['fwd_a', 1060, 642, 'middle']]],
+  ['DMEM', 1195, 380, 110, 140, 'MEMORIA_DATOS', 'U21', [['ad', 1199, 458], ['di', 1199, 503], ['we', 1250, 392, 'middle'], ['do3', 1301, 453, 'end']], { np: [1250, 425], sm: 1 }],
+  ['MDI_M', 1205, 580, 90, 50, 'MUX_ENTRADA_DI', 'U33', [], { sm: 1 }],
+  ['MDI_W', 1390, 400, 85, 70, 'MUX_ENTRADA_DI', 'U24', [['ALU', 1394, 423], ['MEM', 1394, 453], ['DI', 1471, 438, 'end']], { np: [1432, 465], sm: 1 }]
+];
+const PIPES = [['IFID', 235, 'IF_ID', 'U4'], ['IDEX', 870, 'ID_EX', 'U13'], ['EXMEM', 1150, 'EX_MEM', 'U20'], ['MEMWB', 1340, 'MEM_WB', 'U19']];
+const STG = [['IF', 20, 225, 'búsqueda'], ['ID', 265, 862, 'decodificación'], ['EX', 900, 1142, 'ejecución'], ['MEM', 1180, 1332, 'memoria'], ['WB', 1370, 1490, 'escritura']];
+// [id, path, etapa, clase]
+const WI = [
+  ['mux_pc', 'M90 335 H115', 'IF'], ['pc_imem', 'M175 335 H200 V420 H85 V485 H100', 'IF'], ['pc_sum', 'M200 335 V230 H110 V190 H120', 'IF'],
+  ['pc_ifid', 'M200 335 H235', 'IF'], ['imem_ifid', 'M210 485 H235', 'IF'], ['c4', 'M96 167 H108 V160 H120', 'IF'], ['sum_mux', 'M190 170 H215 V255 H25 V310 H40', 'IF'],
+  ['tgt_mux', 'M320 220 V64 H15 V360 H40', 'ID'], ['take', 'M800 120 H845 V45 H65 V290', 'HZ', 'ctl'], ['flush', 'M246 45 V70', 'HZ', 'ctl'],
+  ['nostall', 'M800 100 H853 V36 H145 V300', 'HZ', 'ctl'], ['ifid_en', 'M240 36 V70', 'HZ', 'ctl'],
+  ['ifid_dec', 'M257 485 H290', 'ID'], ['ifid_pc', 'M257 335 H270 V245 H285', 'ID'], ['ose_add', 'M320 300 V270', 'ID'], ['dec_ose', 'M330 420 V340', 'ID'],
+  ['opc', 'M385 440 H405 V190 H440', 'ID'], ['f3', 'M385 462 H412 V210 H440', 'ID'], ['f7', 'M385 484 H419 V230 H440', 'ID'],
+  ['ctrl_idex', 'M560 221 H870', 'ID'], ['dec_haz', 'M372 420 V112 H420', 'ID'], ['haz_cs', 'M550 95 H700', 'HZ', 'ctl'], ['bubble', 'M650 95 V56 H881 V70', 'HZ', 'ctl'],
+  ['idex_haz', 'M870 160 H600 V130 H550', 'ID', 'ctl'], ['br_cs', 'M560 280 H595 V115 H700', 'ID', 'ctl'], ['brreg', 'M560 298 H620 V288 H810 V300', 'ID', 'ctl'],
+  ['rs1', 'M385 528 H430 V410 H460', 'ID'], ['rs2', 'M385 550 H437 V430 H460', 'ID'],
+  ['do1_idex', 'M580 410 H870', 'ID'], ['do2_idex', 'M580 450 H870', 'ID'], ['do1_cmp', 'M600 410 V312 H640', 'ID'], ['do2_cmp', 'M610 450 V362 H640', 'ID'],
+  ['ma_cmp', 'M680 320 H700', 'ID'], ['mb_cmp', 'M680 370 H700', 'ID'], ['eq', 'M760 325 H780', 'ID'], ['ne', 'M760 365 H770 V355 H780', 'ID'], ['esum', 'M840 335 H852 V160 H750 V144', 'ID', 'ctl'],
+  ['sel_a', 'M750 470 V425 H632 V292 H660 V300', 'FW', 'ctl'], ['sel_b', 'M775 470 V400 H660 V390', 'FW', 'ctl'], ['exmem_fid', 'M1161 705 H850 V500 H840', 'FW', 'ctl'],
+  ['fid_val', 'M1250 630 V740 H625 V330 H640', 'FW'], ['fid_valb', 'M625 380 H640', 'FW'],
+  ['rd_mimm', 'M315 590 V600', 'ID'], ['rs2_mimm', 'M345 590 V600', 'ID'], ['immrd', 'M500 310 V340 H448 V600 H380 V615 H360', 'ID', 'ctl'],
+  ['mimm_cat', 'M360 640 H400', 'ID'], ['f7_cat', 'M419 484 V610 H437 V620', 'ID'], ['cat_sext', 'M475 642 H510', 'ID'], ['sext_idex', 'M600 642 H870', 'ID'], ['regs_idex', 'M385 575 H870', 'ID'],
+  ['do1_ma', 'M892 410 H900 V385 H935', 'EX'], ['do2_mb', 'M892 450 H905 V485 H935', 'EX'],
+  ['ex_tr', 'M1172 455 H1180 V345 H913 V425', 'FW'], ['ex_fa', 'M913 425 H935', 'FW'], ['ex_fb', 'M913 425 V525 H935', 'FW'],
+  ['wb_tr', 'M1485 438 V752 H921 V405', 'FW'], ['wb_fa', 'M921 405 H935', 'FW'], ['wb_fb', 'M921 405 V505 H935', 'FW'],
+  ['ma_alu', 'M980 407 H1070', 'EX'], ['mb_mext', 'M980 507 H990 V495 H1000', 'EX'], ['imm_mext', 'M892 642 H992 V525 H1000', 'EX'],
+  ['alusrc', 'M1025 221 V480', 'EX', 'ctl'], ['aluop', 'M892 221 H1102 V380', 'EX', 'ctl'], ['mext_alu', 'M1050 510 H1070', 'EX'], ['alu_exmem', 'M1135 455 H1150', 'EX'],
+  ['wdata', 'M990 507 V585 H1150', 'EX'], ['rd_exmem', 'M892 600 H1150', 'EX'], ['ctl_exmem', 'M1102 221 H1150', 'EX', 'ctl'],
+  ['rs_fwd', 'M930 600 V655 H960', 'FW'], ['exmem_fwd', 'M1150 660 H1090', 'FW', 'ctl'], ['memwb_fwd', 'M1340 675 H1090', 'FW', 'ctl'],
+  ['fwdb', 'M975 630 V560 H957 V545', 'FW', 'ctl'], ['fwda', 'M1060 630 V458 H957 V445', 'FW', 'ctl'],
+  ['ad', 'M1172 455 H1195', 'MEM'], ['di', 'M1172 585 H1185 V500 H1195', 'MEM'], ['we', 'M1172 221 H1250 V380', 'MEM', 'ctl'], ['do3_memwb', 'M1305 450 H1340', 'MEM'],
+  ['res_memwb', 'M1188 455 V360 H1340', 'MEM'], ['ctl_memwb', 'M1250 221 H1340', 'MEM', 'ctl'], ['rd_memwb', 'M1172 600 H1178 V690 H1340', 'MEM'],
+  ['mdim_alu', 'M1188 455 V595 H1205', 'FW'], ['mdim_mem', 'M1305 450 H1318 V560 H1198 V615 H1205', 'FW'],
+  ['wb_alu', 'M1362 360 H1380 V420 H1390', 'WB'], ['wb_mem', 'M1362 450 H1390', 'WB'], ['wb_sel', 'M1362 221 H1432 V400', 'WB', 'ctl'],
+  ['wb_di', 'M1475 438 H1485 V760 H690 V520 H580', 'WB'], ['wb_ad', 'M1362 690 H1370 V770 H697 V500 H580', 'WB'], ['wb_we', 'M1366 221 V780 H704 V540 H580', 'WB', 'ctl']
+];
+(function drawSVG() {
+  let h = '';
+  for (const [k, a, b, sub] of STG) h += `<rect class="band" x="${a}" y="2" width="${b - a}" height="28" rx="7"/><text class="sh" x="${a + 8}" y="21">${k}<tspan class="si" id="si_${k}" dx="8"></tspan></text>`;
+  h += WI.map(([id, d, st, c]) => `<path id="w_${id}" class="w ${c || ''}" d="${d}"/>`).join('');
+  for (const [id, x, y, w, hh, nm, u, ports, o = {}] of BL) {
+    h += `<g class="blk" id="b_${id}"><rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="5"/>`;
+    const st = o.sm ? ' style="font-size:9px"' : '';
+    if (o.rot) h += `<text class="nm"${st} transform="translate(${o.rx || x + w / 2 + 4} ${y + hh / 2}) rotate(-90)" text-anchor="middle">${nm}</text>`;
+    else { const [nx, ny] = o.np || [x + w / 2, y + hh / 2 + 4]; h += `<text class="nm"${st} x="${nx}" y="${ny}" text-anchor="middle">${nm}</text>`; }
+    h += `<text class="u" x="${x + w}" y="${y - 4}" text-anchor="end">${u}</text>`;
+    for (const [t, px, py, a] of ports) h += `<text x="${px}" y="${py}" text-anchor="${a || 'start'}">${t}</text>`;
+    h += '</g>';
+  }
+  for (const [id, x, nm, u] of PIPES) h += `<g class="pipe" id="p_${id}"><rect x="${x}" y="70" width="22" height="650" rx="4"/><text transform="translate(${x + 15} 400) rotate(-90)" text-anchor="middle">${nm} · ${u}</text><text id="pt_${id}" transform="translate(${x + 15} 690) rotate(-90)" text-anchor="start" style="font-size:9.5px"></text></g>`;
+  h += '<text class="lbl" x="15" y="300">clk</text><text class="lbl" x="1490" y="785" text-anchor="end">reset, clk → todos los registros</text>';
+  const V = [['v_pc', 145, 395], ['v_inst', 155, 538], ['v_tgt', 320, 210], ['v_cmp', 730, 410], ['v_a', 1020, 400], ['v_b', 1060, 565], ['v_res', 1102, 548], ['v_mem', 1250, 540], ['v_wb', 1432, 490], ['v_imm', 555, 680]];
+  h += V.map(([id, x, y]) => `<text class="val" id="${id}" x="${x}" y="${y}" text-anchor="middle"></text>`).join('');
+  $('svg').innerHTML = h;
+})();
+const BSTAGE = { C4: 'IF', SUMPC: 'IF', MUXPC: 'IF', PC: 'IF', IMEM: 'IF', ADDB: 'B', OSE: 'B', HAZ: 'ID', CS: 'B', CTRL: 'ID', DEC: 'ID', REGS: 'ID', MUXA_ID: 'B', MUXB_ID: 'B', CMP: 'B', MBR: 'B', FWDID: 'FWID', MIMM: 'IMM', CAT: 'IMM', SEXT: 'IMM', MUXA: 'EX', MUXB: 'EX', MEXT: 'EX', ALU: 'EX', FWD: 'FWEX', DMEM: 'MEMX', MDI_M: 'FWID', MDI_W: 'WB' };
+function paint(rec) {
+  const svg = $('svg');
+  svg.querySelectorAll('.on').forEach(e => e.classList.remove('on', 'flow'));
+  svg.querySelectorAll('.val').forEach(e => e.textContent = '');
+  svg.querySelectorAll('.pipe').forEach(e => e.classList.remove('stl', 'fl'));
+  if (!rec) return;
+  const ty = { IF: rec.IF.tag >= 0 ? rec.IF.type : 'NOP', ID: rec.ID.tag >= 0 ? rec.ID.type : 'NOP', EX: rec.EX.tag >= 0 ? rec.EX.type : 'NOP', MEM: rec.MEM.tag >= 0 ? rec.MEM.type : 'NOP', WB: rec.WB.tag >= 0 ? rec.WB.type : 'NOP' };
+  const colOf = st => st === 'FW' ? 'var(--FW)' : st === 'HZ' ? 'var(--HZ)' : st === 'IF' ? 'var(--F)' : COL[ty[st]];
+  const on = (id, st, flow = true) => { const e = $('w_' + id); if (!e) return; e.style.setProperty('--c', colOf(st)); e.classList.add('on'); if (flow && !e.classList.contains('ctl')) e.classList.add('flow'); };
+  const blk = (id, st) => { const e = $('b_' + id); if (!e) return; e.style.setProperty('--c', colOf(st)); e.classList.add('on'); };
+  // IF
+  ['mux_pc', 'pc_imem', 'pc_sum', 'pc_ifid', 'imem_ifid', 'c4'].forEach(w => on(w, 'IF')); if (!rec.take) on('sum_mux', 'IF');
+  ['C4', 'SUMPC', 'MUXPC', 'PC', 'IMEM'].forEach(b => blk(b, 'IF'));
+  // ID
+  const t = ty.ID, I = rec.ID;
+  if (t !== 'NOP') {
+    ['ifid_dec', 'opc', 'f3', 'f7', 'ctrl_idex', 'dec_haz', 'idex_haz', 'regs_idex'].forEach(w => on(w, 'ID')); ['DEC', 'CTRL', 'HAZ', 'REGS'].forEach(b => blk(b, 'ID'));
+    on('rs1', 'ID'); on('do1_idex', 'ID');
+    if (t === 'R' || t === 'S' || t === 'B') { on('rs2', 'ID'); on('do2_idex', 'ID'); }
+    if (t === 'I' || t === 'L' || t === 'S') { ['mimm_cat', 'f7_cat', 'cat_sext', 'sext_idex'].forEach(w => on(w, 'ID')); on(t === 'S' ? 'rd_mimm' : 'rs2_mimm', 'ID'); if (t === 'S') on('immrd', 'ID'); ['MIMM', 'CAT', 'SEXT'].forEach(b => blk(b, 'ID')); }
+    if (t === 'B') {
+      ['ifid_pc', 'ose_add', 'dec_ose', 'do1_cmp', 'do2_cmp', 'ma_cmp', 'mb_cmp', 'eq', 'ne', 'esum', 'br_cs', 'brreg'].forEach(w => on(w, 'ID'));
+      ['ADDB', 'OSE', 'MUXA_ID', 'MUXB_ID', 'CMP', 'MBR', 'CS'].forEach(b => blk(b, 'ID'));
+      if (rec.take) { on('tgt_mux', 'ID'); on('take', 'HZ'); on('flush', 'HZ'); }
+      if (I.selA || I.selB) { blk('FWDID', 'FW'); blk('MDI_M', 'FW'); ['exmem_fid', 'fid_val', 'mdim_alu', 'mdim_mem'].forEach(w => on(w, 'FW')); if (I.selA) on('sel_a', 'FW'); if (I.selB) { on('sel_b', 'FW'); on('fid_valb', 'FW'); } }
+    }
+  }
+  if (rec.stall) { ['haz_cs', 'bubble', 'nostall', 'ifid_en'].forEach(w => on(w, 'HZ')); blk('HAZ', 'HZ'); blk('CS', 'HZ'); $('p_IFID').classList.add('stl'); $('p_IDEX').classList.add('stl'); }
+  if (rec.take) $('p_IFID').classList.add('fl');
+  // EX
+  const x = rec.EX, te = ty.EX;
+  if (te !== 'NOP') {
+    blk('MUXA', 'EX'); blk('ALU', 'EX'); on('ma_alu', 'EX'); on('aluop', 'EX'); on('alu_exmem', 'EX'); on('ctl_exmem', 'EX');
+    if (te !== 'S' && te !== 'B') on('rd_exmem', 'EX');
+    if (x.fA === 0) on('do1_ma', 'EX'); else { on(x.fA === 2 ? 'ex_tr' : 'wb_tr', 'FW'); on(x.fA === 2 ? 'ex_fa' : 'wb_fa', 'FW'); }
+    const useB = te === 'R' || te === 'S' || te === 'B';
+    if (useB) { blk('MUXB', 'EX'); if (x.fB === 0) on('do2_mb', 'EX'); else { on(x.fB === 2 ? 'ex_tr' : 'wb_tr', 'FW'); on(x.fB === 2 ? 'ex_fb' : 'wb_fb', 'FW'); } }
+    if (te === 'R' || te === 'B') { on('mb_mext', 'EX'); on('mext_alu', 'EX'); blk('MEXT', 'EX'); }
+    if (te === 'I' || te === 'L' || te === 'S') { on('imm_mext', 'EX'); on('alusrc', 'EX'); on('mext_alu', 'EX'); blk('MEXT', 'EX'); }
+    if (te === 'S') { on('wdata', 'EX'); on('mb_mext', 'EX'); }
+    if (x.fA || (x.fB && useB)) { blk('FWD', 'FW'); on('rs_fwd', 'FW'); if (x.fA) on('fwda', 'FW'); if (x.fB && useB) on('fwdb', 'FW'); on(x.fA === 2 || x.fB === 2 ? 'exmem_fwd' : 'memwb_fwd', 'FW'); }
+  }
+  // MEM
+  const tm = ty.MEM;
+  if (tm !== 'NOP') {
+    if (tm === 'L' || tm === 'S') { on('ad', 'MEM'); blk('DMEM', 'MEM'); }
+    if (tm === 'S') { on('di', 'MEM'); on('we', 'MEM'); }
+    if (tm === 'L') on('do3_memwb', 'MEM');
+    if (tm === 'R' || tm === 'I' || tm === 'L') { on('ctl_memwb', 'MEM'); on('rd_memwb', 'MEM'); }
+    if (tm === 'R' || tm === 'I') on('res_memwb', 'MEM');
+  }
+  // WB
+  const tw = ty.WB;
+  if (tw !== 'NOP' && rec.WB.wer) { blk('MDI_W', 'WB'); on(tw === 'L' ? 'wb_mem' : 'wb_alu', 'WB'); ['wb_sel', 'wb_di', 'wb_ad', 'wb_we'].forEach(w => on(w, 'WB')); }
+  // valores
+  const set = (id, v) => { $(id).textContent = v; };
+  set('v_pc', 'PC=0x' + hex8(rec.IF.pc)); set('v_inst', hex8(rec.IF.w));
+  if (t === 'B') { set('v_cmp', `${I.cA} ${I.eq ? '=' : '≠'} ${I.cB}`); if (rec.take) set('v_tgt', '→ 0x' + hex8(I.target)); }
+  if (t === 'I' || t === 'L' || t === 'S') set('v_imm', 'imm=' + I.imm);
+  if (te !== 'NOP') { set('v_a', 'A=' + x.A); set('v_b', 'B=' + x.B); set('v_res', '=' + x.res); }
+  if (tm === 'S' && rec.MEM.memW) set('v_mem', `mem[${rec.MEM.memW.i * 4}]←${rec.MEM.memW.v}`); else if (tm === 'L') set('v_mem', `lee mem[${(rec.MEM.addr >>> 2 & 255) * 4}]=${rec.MEM.read}`);
+  if (rec.WB.regW) set('v_wb', `x${rec.WB.regW.r}←${rec.WB.regW.v}`);
+  $('pt_IFID').textContent = rec.take ? 'flush' : rec.stall ? 'stall' : ''; $('pt_IDEX').textContent = rec.stall ? 'burbuja' : '';
+  const W = { IF: 24, ID: 74, EX: 28, MEM: 16, WB: 12 };
+  for (const k of ['IF', 'ID', 'EX', 'MEM', 'WB']) { const e = $('si_' + k); e.textContent = stageTxt(rec, k, W[k]); e.style.fill = ty[k] === 'NOP' ? '#94a3b8' : HEXC[ty[k]]; }
+}
+function asmOf(tag) { const x = S.res && S.res.rv.ins[tag]; return x ? x.asm : 'nop'; }
+function stageTxt(rec, k, n) {
+  const s = rec[k];
+  let t = s.tag >= 0 ? asmOf(s.tag) : (k === 'ID' && rec.cyc > 0 && S.res.sim.trace[rec.cyc - 1].take) ? 'burbuja (flush)' : (k !== 'IF' && s.uid === -1) ? 'burbuja' : 'nop';
+  return n && t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+// ---------- Compilación ----------
+function compile() {
+  const src = $('src').value;
+  try { localStorage.setItem('c2vhdl2', JSON.stringify({ src, isa: S.isa })); } catch (e) {}
+  const nl = src.trim().split('\n').length;
+  $('lines').textContent = nl === 1 ? 'one-liner' : `${nl} líneas`;
+  stop();
+  try { S.res = CORE.compile(src); S.err = null; } catch (e) { S.res = null; S.err = e; if (!(e instanceof CORE.CErr)) console.error(e); }
+  let m = '';
+  if (S.err) m = `<div class="msg e"><b>No funciona${S.err.line ? ` (línea ${S.err.line})` : ''}:</b> ${esc(S.err.message)}</div>`;
+  else {
+    const r = S.res, sim = r.sim, ret = retVal(sim);
+    m = `<div class="msg ok"><b>Código aceptado.</b> ${r.rv.ins.length} instrucciones · ${sim.halted ? `${sim.cycles} ciclos en el pipeline (CPI ${(sim.cycles / Math.max(sim.instrs, 1)).toFixed(2)})` : 'no termina en 60 000 ciclos'}${ret != null ? ` · return = <code>${ret}</code>` : ''}</div>`;
+    const w = r.cg.warn.map(x => (x.line ? `Línea ${x.line}: ` : '') + x.msg);
+    if (S.isa === 'arm' && r.armErr) w.push(r.armErr);
+    m += [...new Set(w)].map(x => `<div class="msg w">${esc(x)}</div>`).join('');
+  }
+  $('msgs').innerHTML = m;
+  $('goD').style.opacity = S.res ? 1 : .45; $('goD').setAttribute('aria-disabled', !S.res);
+  $('ctaTxt').textContent = S.res ? `El programa se ejecuta ciclo a ciclo en el pipeline: ${S.res.sim.stalls} stalls, ${S.res.sim.flushes} flush y ${S.res.sim.fwd} adelantamientos.` : 'Corrige el código para poder ver el camino de datos.';
+  S.vf = null;
+  if (S.res) { try { S.vf = CORE.verify(src, S.res); } catch (e) { S.vf = { rows: [], ok: false, refErr: e.message }; } }
+  renderVF();
+  gutter(); S.step = 0; render();
+}
+function renderVF() {
+  const box = $('vf');
+  if (!S.res) { box.innerHTML = '<p>Corrige el código para poder verificarlo.</p>'; $('vfAll').innerHTML = ''; return; }
+  const v = S.vf, ref = v.ref;
+  const st = ok => ok ? '<span class="bd y">✓ coincide</span>' : '<span class="bd x">✗ no coincide</span>';
+  let h = '<table><tr><th>Modelo</th><th style="text-align:right">Return</th><th>Arreglos en memoria</th><th style="text-align:right">Pasos</th><th>Estado</th></tr>';
+  h += `<tr><td><b>Intérprete de C</b><br><small style="color:var(--mut)">referencia: ejecuta el código C directo</small></td><td class="n">${ref ? (ref.ret == null ? '—' : ref.ret) : '—'}</td><td>${ref ? Object.keys(ref.arr).length ? Object.entries(ref.arr).map(([n, a]) => `${esc(n)} = {${[...a].slice(0, 8).join(', ')}${a.length > 8 ? ', …' : ''}}`).join('<br>') : 'sin arreglos' : esc(v.refErr || '')}</td><td class="n">${ref ? ref.steps : '—'}</td><td><span class="bd r">referencia</span></td></tr>`;
+  for (const r of v.rows) {
+    h += `<tr><td><b>${esc(r.name)}</b></td>`;
+    if (r.err) { h += `<td colspan="3" style="color:var(--err)">${esc(r.err)}</td><td>${st(false)}</td></tr>`; continue; }
+    h += `<td class="n">${r.ret == null ? '—' : r.ret}</td><td>${r.memTot ? (r.memBad ? `${r.memBad} de ${r.memTot} valores distintos` : `${r.memTot} de ${r.memTot} valores iguales`) : '—'}</td><td class="n">${r.steps} ${r.unit}</td><td>${st(r.ok)}</td></tr>`;
+  }
+  h += '</table><p>Los emuladores de MIPS y ARM leen las palabras hexadecimales generadas (no el código C), las decodifican y las ejecutan instrucción por instrucción. Si su resultado coincide con el intérprete de C, la codificación y la traducción son correctas. Para comprobarlo fuera de esta página, descarga el “archivo para emulador” de cada arquitectura (MARS, RARS o QEMU).</p>';
+  box.innerHTML = h;
+  $('vfAll').innerHTML = v.ok ? '<span class="big bd y">✓ Todo correcto</span>' : '<span class="big bd x">✗ Revisar</span>';
+}
+function retVal(sim) { let v = null; for (const t of sim.trace) if (t.MEM.memW && t.MEM.memW.i === 0) v = t.MEM.memW.v; return v; }
+function gutter() {
+  const n = $('src').value.split('\n').length, bad = S.err && S.err.line, wl = new Set((S.res ? S.res.cg.warn : []).map(w => w.line));
+  $('gut').innerHTML = Array.from({ length: n }, (_, i) => `<div class="${i + 1 === bad ? 'bad' : wl.has(i + 1) ? 'wr' : ''}">${i + 1}</div>`).join('');
+  $('gut').scrollTop = $('src').scrollTop;
+}
+const FC = { opcode: '#64748b', funct3: '#7c3aed', funct7: '#7c3aed', rd: '#2563eb', rs1: '#059669', rs2: '#0891b2', op: '#64748b', funct: '#7c3aed', shamt: '#d97706', rs: '#059669', rt: '#0891b2', offset: '#ea580c', hw1: '#2563eb', hw2: '#d97706' };
+const fcol = n => FC[n] || (/imm/.test(n) ? '#d97706' : '#334155');
+function list() { if (!S.res) return null; if (S.isa === 'rv') return S.res.rv.ins; if (S.isa === 'mips') return S.res.mips.ins; return S.res.arm ? S.res.arm.ins : null; }
+function typeOf(x) { const rv = S.res.rv.ins; const f = S.isa === 'rv' ? x.fmt : rv[x.src] && rv[x.src].fmt; return f === 'L' || f === 'S' || f === 'B' || f === 'R' ? f : 'I'; }
+function render() {
+  const L = list();
+  $('asmIsa').textContent = ISA_NAME[S.isa];
+  $('dpNote').textContent = S.isa === 'rv' ? '' : 'se ejecuta la versión RISC-V';
+  if (!S.res || !L) {
+    const why = S.err ? 'Sin salida: el código no compila.' : S.res && S.res.armErr ? esc(S.res.armErr) : '';
+    ['asm', 'hex'].forEach(id => $(id).innerHTML = `<div class="empty">${why}</div>`); $('vhdl').textContent = ''; $('asmN').textContent = ''; $('vname').textContent = '';
+    return;
+  }
+  $('asmN').textContent = `${L.length} instr · ${L.length * 4} bytes`;
+  const ex = S.am === 'e'; $('asm').hidden = ex; $('asmExp').hidden = !ex;
+  if (ex) $('asmExp').innerHTML = hlAsm(CORE.exportASM(S.isa, S.res, $('src').value));
+  $('asm').innerHTML = L.map((x, i) => { const tt = typeOf(x); return x.labels.map(l => `<div class="lb">${esc(l)}:</div>`).join('') + `<div class="r" data-src="${S.isa === 'rv' ? i : x.src}"><span class="a">${x.addr.toString(16).padStart(3, '0')}</span><span><span class="ty" style="background:${HEXC[tt]}">${tt}</span>${esc(x.asm)}${x.note ? `<span class="cm">   # ${esc(x.note)}</span>` : ''}</span></div>`; }).join('');
+  $('hex').innerHTML = L.map(x => `<div class="r" data-src="${S.isa === 'rv' ? x.src : x.src}"><span class="a">${x.addr.toString(16).padStart(3, '0')}</span><span class="hex">${S.isa === 'arm' ? x.hw.map(h => h.toString(16).toUpperCase().padStart(4, '0')).join(' ') : hex8(x.word)}</span>${S.hm === 'b' ? `<span class="bits">${x.fields.map(f => `<i title="${esc(f.n)}" style="color:${fcol(f.n)}">${f.v}</i>`).join('')}</span>` : '<span></span>'}</div>`).join('');
+  const f = files();
+  const cur = S.vt === 'rom' ? f[0] : f[1];
+  $('vname').textContent = cur.name; $('vhdl').innerHTML = hl(cur.text);
+}
+function expName() { return { rv: 'programa_rv_RARS.s', mips: 'programa_mips_MARS.asm', arm: 'programa_arm_QEMU.s' }[S.isa]; }
+function hlAsm(t) { return t.split('\n').map(l => { const m = l.match(/^([^#@]*)([#@].*)?$/); const a = esc(m[1]).replace(/^(\s*)(\.[a-z_]+)/, '$1<span class="t">$2</span>').replace(/^([A-Za-z_.][\w.]*:)/, '<span class="k">$1</span>'); return a + (m[2] ? `<span class="c">${esc(m[2])}</span>` : ''); }).join('\n'); }
+function files() {
+  const L = list(), suf = S.isa === 'rv' ? '' : '_' + S.isa;
+  return [{ name: `memoria_de_programa${suf}.vhd`, text: CORE.vhdlROM(L, S.isa, $('src').value) }, { name: S.isa === 'rv' ? 'tb_TOP_1.vhd' : `tb_memoria_de_programa${suf}.vhd`, text: CORE.vhdlTB(L, S.isa, S.res.sim) }];
+}
+function hl(code) {
+  return code.split('\n').map(line => {
+    const ci = line.indexOf('--'); let a = ci >= 0 ? line.slice(0, ci) : line, c = ci >= 0 ? line.slice(ci) : '';
+    a = esc(a).replace(/(x&quot;[0-9A-F]+&quot;|&#39;[01]&#39;|&quot;[01]+&quot;)/g, '<span class="s">$1</span>')
+      .replace(/\b(library|use|entity|is|port|in|out|end|architecture|of|begin|type|array|constant|signal|process|if|then|else|elsif|for|loop|wait|until|report|severity|assert|alias|when|others|map|downto|to|and|or|not|variable|range|block)\b/g, '<span class="k">$1</span>')
+      .replace(/\b(std_logic_vector|std_logic|integer|boolean|time|unsigned|signed|rom_t|exp_t)\b/g, '<span class="t">$1</span>');
+    return a + (c ? `<span class="c">${esc(c)}</span>` : '');
+  }).join('\n');
+}
+
+// ---------- Descargas (.zip con los .vhd) ----------
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }; })();
+function zip(list) {
+  const enc = new TextEncoder(), parts = [], cent = []; let off = 0;
+  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  for (const f of list) {
+    const name = enc.encode(f.name), data = enc.encode(f.text), crc = CRC(data);
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    cent.push(new Uint8Array(c.buffer), name); off += 30 + name.length + data.length;
+  }
+  const csz = cent.reduce((s, p) => s + p.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, list.length, true); e.setUint16(10, list.length, true); e.setUint32(12, csz, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cent, new Uint8Array(e.buffer)]);
+}
+let DL = null;
+(async () => { try { if (window.claude && claude.use) DL = await claude.use('downloads'); } catch (e) { DL = null; } })();
+async function save(filename, blob, btn) {
+  const old = btn.textContent;
+  try {
+    if (DL) { await DL.save({ filename, data: blob }); btn.textContent = 'Guardado'; }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); btn.textContent = 'Descargado'; }
+    $('dlMsg').textContent = '';
+  } catch (e) {
+    const code = e && e.code;
+    $('dlMsg').textContent = code === 'declined' ? 'Descarga cancelada.' : code === 'host_unavailable' ? 'Esta app no puede guardar archivos: abre la página en un navegador o en la computadora.' : 'No se pudo descargar aquí; usa Copiar.';
+  }
+  setTimeout(() => btn.textContent = old, 1600);
+}
+$('dl1').onclick = () => { if (!S.res || !list()) return; const f = files()[S.vt === 'rom' ? 0 : 1]; save(f.name.replace('.vhd', '.zip'), zip([f]), $('dl1')); };
+$('dlAsm').onclick = () => { if (!S.res || !list()) return; const n = expName(); save(n.replace(/\.(s|asm)$/, '.zip'), zip([{ name: n, text: CORE.exportASM(S.isa, S.res, $('src').value) }]), $('dlAsm')); };
+$('dlAll').onclick = () => {
+  if (!S.res || !list()) return;
+  const L = list(), f = files();
+  const emu = ['rv', 'mips', 'arm'].filter(k => k !== 'arm' || S.res.arm).map(k => ({ name: { rv: 'emuladores/programa_rv_RARS.s', mips: 'emuladores/programa_mips_MARS.asm', arm: 'emuladores/programa_arm_QEMU.s' }[k], text: CORE.exportASM(k, S.res, $('src').value) }));
+  const asm = L.map(x => `${x.labels.map(l => l + ':\n').join('')}    ${x.asm}`).join('\n');
+  const hx = L.map(x => `${x.addr.toString(16).padStart(3, '0')}  ${hex8(x.word)}  ${x.fields.map(y => y.v).join(' ')}  ${x.asm}`).join('\n');
+  save(`compilado_${S.isa}.zip`, zip([...f, { name: 'main.c', text: $('src').value + '\n' }, { name: `programa_${S.isa}.s`, text: asm + '\n' }, { name: `programa_${S.isa}_hex.txt`, text: hx + '\n' }, ...emu]), $('dlAll'));
+};
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText($('vhdl').textContent); $('copy').textContent = 'Copiado'; } catch (e) { const r = document.createRange(); r.selectNodeContents($('vhdl')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copy').textContent = 'Seleccionado'; } setTimeout(() => $('copy').textContent = 'Copiar', 1500); };
+
+// ---------- Simulación ----------
+const DESC = {
+  IF: r => `PC = 0x${hex8(r.IF.pc)}${r.stall ? ' · PC detenido (stall)' : r.take ? ' · se descarta (flush)' : ''}`,
+  ID: r => r.stall ? 'depende de la instrucción en EX: stall de 1 ciclo' : r.ID.branch ? (r.take ? `salto tomado → 0x${hex8(r.ID.target)}` : 'salto no tomado') + (r.ID.selA || r.ID.selB ? ' · adelanta desde EX/MEM' : '') : r.ID.tag >= 0 ? 'lee registros y genera control' : '',
+  EX: r => r.EX.tag < 0 ? '' : `${r.EX.A} op ${r.EX.B} = ${r.EX.res}` + (r.EX.fA || r.EX.fB ? ` · adelanta ${[r.EX.fA && ('A desde ' + (r.EX.fA === 2 ? 'EX/MEM' : 'MEM/WB')), r.EX.fB && ('B desde ' + (r.EX.fB === 2 ? 'EX/MEM' : 'MEM/WB'))].filter(Boolean).join(', ')}` : ''),
+  MEM: r => r.MEM.memW ? `escribe mem[${r.MEM.memW.i * 4}] = ${r.MEM.memW.v}` : r.MEM.alu2_reg && r.MEM.tag >= 0 ? `lee mem[${(r.MEM.addr >>> 2 & 255) * 4}] = ${r.MEM.read}` : r.MEM.tag >= 0 ? 'pasa el resultado' : '',
+  WB: r => r.WB.regW ? `x${r.WB.regW.r} ← ${r.WB.regW.v}` : r.WB.tag >= 0 ? 'no escribe registro' : ''
+};
+function show() {
+  if (!S.res) { $('stg').innerHTML = '<div class="sc" style="grid-column:1/-1"><h4>Sin programa</h4><p>Vuelve a la vista de código y corrige el programa.</p></div>'; paint(null); $('tl').innerHTML = ''; $('regs').innerHTML = ''; $('mem').innerHTML = ''; $('cyc').textContent = '—'; $('stats').innerHTML = ''; return; }
+  const sim = S.res.sim, tr = sim.trace, n = tr.length;
+  S.step = Math.max(0, Math.min(S.step, n - 1));
+  const rec = tr[S.step];
+  paint(rec);
+  $('cyc').textContent = `ciclo ${S.step + 1} / ${n}`;
+  $('stats').innerHTML = `<span><b>${sim.instrs}</b> instrucciones</span><span>CPI <b>${(sim.cycles / Math.max(sim.instrs, 1)).toFixed(2)}</b></span><span><b>${sim.stalls}</b> stalls</span><span><b>${sim.flushes}</b> flush</span><span><b>${sim.fwd}</b> adelantamientos</span>`;
+  const NM = { IF: 'IF · búsqueda', ID: 'ID · decodificación', EX: 'EX · ejecución', MEM: 'MEM · memoria', WB: 'WB · escritura' };
+  $('stg').innerHTML = ['IF', 'ID', 'EX', 'MEM', 'WB'].map(k => {
+    const s = rec[k], ty = s.tag >= 0 ? s.type : 'NOP', c = ty === 'NOP' ? '#cbd5e1' : HEXC[ty];
+    const flag = (k === 'ID' && rec.stall) ? '<span class="tag" style="background:var(--HZ)">stall</span>' : (k === 'IF' && rec.take) ? '<span class="tag" style="background:var(--HZ)">flush</span>' : (k === 'EX' && (s.fA || s.fB) && s.tag >= 0) ? '<span class="tag" style="background:var(--FW)">fwd</span>' : '';
+    return `<div class="sc" style="--c:${c}"><h4>${NM[k]}${flag}</h4><div>${esc(stageTxt(rec, k))}</div><p>${esc(DESC[k](rec))}</p></div>`;
+  }).join('');
+  // diagrama de tiempos
+  const c0 = Math.max(0, S.step - 11), c1 = Math.min(n - 1, c0 + 15);
+  const rows = new Map();
+  for (let c = c0; c <= c1; c++) { const r = tr[c]; for (const k of ['IF', 'ID', 'EX', 'MEM', 'WB']) { const s = r[k]; if (s.uid < 0) continue; if (!rows.has(s.uid)) rows.set(s.uid, { tag: r[k].tag, cells: {} }); const cell = rows.get(s.uid).cells; cell[c] = k === 'IF' && r.take && r.flushUid === s.uid ? '✕' : k === 'ID' && r.stall ? 'ID*' : k === 'IF' && r.stall ? 'IF*' : k; } }
+  const keys = [...rows.keys()].sort((a, b) => a - b).slice(-12);
+  const SC = { IF: '#64748b', ID: '#4f46e5', EX: '#0891b2', MEM: '#d97706', WB: '#059669', 'ID*': '#dc2626', 'IF*': '#f87171', '✕': '#dc2626' };
+  let th = '<tr><th></th>'; for (let c = c0; c <= c1; c++) th += `<th class="${c === S.step ? 'now' : ''}">${c + 1}</th>`; th += '</tr>';
+  $('tl').innerHTML = `<table>${th}${keys.map(u => { const r = rows.get(u); let h = `<tr><th class="in">${esc(asmOf(r.tag))}</th>`; for (let c = c0; c <= c1; c++) { const v = r.cells[c]; h += v ? `<td class="${c === S.step ? 'now' : ''}" style="background:${SC[v]}">${v}</td>` : '<td class="e"></td>'; } return h + '</tr>'; }).join('')}</table><p style="font-size:12.5px;color:var(--mut);margin:8px 2px 0">ID* / IF* = detenida por stall · ✕ = descartada por flush</p>`;
+  // estado
+  const R = new Int32Array(32), M = new Map();
+  for (let i = 0; i <= S.step; i++) { const t = tr[i]; if (t.WB.regW) R[t.WB.regW.r] = t.WB.regW.v; if (t.MEM.memW) M.set(t.MEM.memW.i, t.MEM.memW.v); }
+  const names = {}; for (const [v, r] of Object.entries(S.res.cg.vars)) names[CORE.rvReg(r)] = v;
+  const used = new Set(Object.keys(names).map(Number)); tr.slice(0, S.step + 1).forEach(t => t.WB.regW && used.add(t.WB.regW.r));
+  $('regs').innerHTML = [...used].sort((a, b) => a - b).map(r => `<div class="${rec.WB.regW && rec.WB.regW.r === r ? 'ch' : ''}"><span>x${r}${names[r] ? ` <em>${esc(names[r])}</em>` : ''}</span><span>${R[r]}</span></div>`).join('') || '<div><em>—</em></div>';
+  const arrs = Object.entries(S.res.cg.arrays);
+  const lbl = i => { const a = i * 4; if (a === 0) return 'return'; for (const [nm, x] of arrs) if (a >= x.base && a < x.base + 4 * x.n) return `${nm}[${(a - x.base) / 4}]`; return ''; };
+  const mk = [...new Set([...M.keys(), ...arrs.flatMap(([, x]) => Array.from({ length: x.n }, (_, k) => x.base / 4 + k))])].sort((a, b) => a - b);
+  $('mem').innerHTML = mk.map(i => `<div class="${rec.MEM.memW && rec.MEM.memW.i === i ? 'ch' : ''}"><span>[${i * 4}] <em>${esc(lbl(i))}</em></span><span>${M.get(i) || 0}</span></div>`).join('') || '<div><em>sin escrituras aún</em></div>';
+  // resaltar en el listado
+  const tag = rec.ID.tag; document.querySelectorAll('#asm .r,#hex .r').forEach(el => el.classList.toggle('cur', +el.dataset.src === tag && S.isa === 'rv'));
+}
+function stop() { if (S.timer != null) { clearInterval(S.timer); S.timer = null; } $('bRun').textContent = 'Ejecutar'; $('bRun').classList.remove('p'); }
+function run() {
+  if (!S.res) return; if (S.timer != null) return stop();
+  if (S.step >= S.res.sim.trace.length - 1) S.step = 0;
+  $('bRun').textContent = 'Pausa'; $('bRun').classList.add('p');
+  S.timer = setInterval(() => { if (S.step >= S.res.sim.trace.length - 1) return stop(); S.step++; show(); }, 1000 / +$('spd').value);
+}
+$('spd').addEventListener('input', () => { if (S.timer != null) { stop(); run(); } });
+$('bRun').onclick = run;
+$('bNext').onclick = () => { if (!S.res) return; stop(); S.step++; show(); };
+$('bPrev').onclick = () => { if (!S.res) return; stop(); S.step--; show(); };
+$('bRst').onclick = () => { if (!S.res) return; stop(); S.step = 0; show(); };
+$('bEnd').onclick = () => { if (!S.res) return; stop(); S.step = S.res.sim.trace.length - 1; show(); };
+document.addEventListener('keydown', e => { if ($('vD').hidden || e.target.tagName === 'TEXTAREA' || !S.res) return; if (e.key === 'ArrowRight') $('bNext').onclick(); else if (e.key === 'ArrowLeft') $('bPrev').onclick(); else if (e.key === 'Home') $('bRst').onclick(); });
+for (const id of ['asm', 'hex']) $(id).addEventListener('click', e => {
+  const r = e.target.closest('.r'); if (!r || !S.res) return;
+  const tag = +r.dataset.src, tr = S.res.sim.trace; let k = tr.findIndex(t => t.ID.tag === tag);
+  if (k >= 0) { S.step = k; location.hash = '#camino-datos'; }
+});
+
+// ---------- Editor ----------
+let deb;
+$('src').addEventListener('input', () => { gutter(); clearTimeout(deb); deb = setTimeout(compile, 250); });
+$('src').addEventListener('scroll', () => { $('gut').scrollTop = $('src').scrollTop; });
+$('src').addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); const t = e.target, a = t.selectionStart; t.setRangeText('  ', a, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input')); } });
+$('one').onclick = () => { $('src').value = $('src').value.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim(); compile(); };
+$('fmt').onclick = () => { $('src').value = pretty($('src').value); compile(); };
+function pretty(src) {
+  let d = 0, out = ''; const s = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '{' && /=\s*$/.test(out)) { const j = s.indexOf('}', i); out += s.slice(i, j + 1); i = j; continue; }
+    if (c === '{') { d++; out = out.trimEnd() + ' {\n' + '  '.repeat(d); }
+    else if (c === '}') { d--; out = out.trimEnd() + '\n' + '  '.repeat(Math.max(d, 0)) + '}' + (s.slice(i + 1).trim().startsWith('else') ? ' ' : '\n' + '  '.repeat(Math.max(d, 0))); }
+    else if (c === ';' && !/for\s*\([^)]*$/.test(out.slice(out.lastIndexOf('\n')))) out += ';\n' + '  '.repeat(d);
+    else if (c === ' ' && /\n\s*$/.test(out)) continue;
+    else out += c;
+  }
+  return out.replace(/\n\s*\n/g, '\n').trim();
+}
+function loadCode(c) { $('src').value = pretty(c); compile(); }
+$('goD').addEventListener('click', e => { if (!S.res) e.preventDefault(); });
+const seg = (id, key, attr) => $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S[key] = b.dataset[attr]; $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); if (key === 'isa') { compile(); if (!$('vE').hidden) { E.k = 0; emRender(); } } else render(); });
+seg('isa', 'isa', 'isa'); seg('vt', 'vt', 'v'); seg('hxm', 'hm', 'm'); seg('am', 'am', 'a');
+$('isa').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.isa === S.isa));
+
+// ---------- Emulador integrado ----------
+const ABI = ['zero', 'ra', 'sp', 'gp', 'tp', 't0', 't1', 't2', 's0', 's1', 'a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 't3', 't4', 't5', 't6'];
+const MNM = ['$zero', '$at', '$v0', '$v1', '$a0', '$a1', '$a2', '$a3', '$t0', '$t1', '$t2', '$t3', '$t4', '$t5', '$t6', '$t7', '$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7', '$t8', '$t9', '$k0', '$k1', '$gp', '$sp', '$fp', '$ra'];
+const E = { k: 0, timer: null, brk: new Set(), cache: {} };
+function emData() {
+  if (!S.res) return null; const key = S.isa;
+  if (E.cache.res === S.res && E.cache[key]) return E.cache[key];
+  if (E.cache.res !== S.res) { E.cache = { res: S.res }; E.brk.clear(); E.k = 0; }
+  const tr = []; let err = null, r = null;
+  try {
+    if (key === 'rv') r = CORE.emulateRV(S.res.rv.ins.map(x => x.word), 200000, tr);
+    else if (key === 'mips') r = CORE.emulateMIPS(S.res.mips.ins.map(x => x.word), 200000, tr);
+    else if (S.res.arm) r = CORE.emulateARM(S.res.arm.ins.flatMap(x => x.hw), 200000, tr);
+    else err = S.res.armErr;
+  } catch (e) { err = e.message; }
+  return (E.cache[key] = { tr, r, err, L: list() });
+}
+function emState(d, k) {
+  const R = new Int32Array(32), M = new Map(); let f = [0, 0, 0, 0], last = null;
+  if (S.isa === 'arm') R[13] = 0x20000000;
+  for (let i = 0; i < k; i++) { const t = d.tr[i]; if (t.r) R[t.r[0]] = t.r[1]; if (t.m) M.set(t.m[0], t.m[1]); if (t.f) f = t.f; }
+  if (k > 0) last = d.tr[k - 1];
+  return { R, M, f, last };
+}
+function emRender() {
+  const d = emData();
+  $('eIsa').textContent = ISA_NAME[S.isa];
+  if (!d || !d.L) { $('emL').innerHTML = `<div class="empty">${S.err ? 'El código no compila: corrígelo en la vista 1.' : esc((d && d.err) || '')}</div>`; $('eCon').textContent = ''; $('eReg').innerHTML = ''; $('eMem').innerHTML = ''; $('eFlg').innerHTML = ''; $('eCy').textContent = '—'; $('eSt').innerHTML = ''; return; }
+  const n = d.tr.length; E.k = Math.max(0, Math.min(E.k, n));
+  const done = E.k >= n, cur = done ? null : d.tr[E.k], curIdx = cur ? cur.pc >>> 2 : -1;
+  if (!$('emL').dataset.built || $('emL').dataset.built !== S.isa + '|' + d.L.length + '|' + (E.cache.res && E.cache.res.rv.ins.length)) {
+    $('emL').innerHTML = d.L.map((x, i) => x.labels.map(l => `<div class="lb">${esc(l)}:</div>`).join('') + `<div class="r" data-i="${i}"><span class="bp" title="Punto de ruptura">●</span><span class="a">${x.addr.toString(16).padStart(3, '0')}</span><span>${esc(x.asm)}</span></div>`).join('');
+    $('emL').dataset.built = S.isa + '|' + d.L.length + '|' + (E.cache.res && E.cache.res.rv.ins.length);
+  }
+  $('emL').querySelectorAll('.r').forEach(el => { const i = +el.dataset.i; el.classList.toggle('pc', i === curIdx); el.classList.toggle('brk', E.brk.has(i)); });
+  const pcEl = $('emL').querySelector('.r.pc'); if (pcEl) { const p = $('emL'); if (pcEl.offsetTop < p.scrollTop + 20 || pcEl.offsetTop > p.scrollTop + p.clientHeight - 40) p.scrollTop = pcEl.offsetTop - p.clientHeight / 2; }
+  $('eN').textContent = `${d.L.length} instrucciones`;
+  $('eCy').textContent = `${E.k} / ${n} ejecutadas`;
+  const st = emState(d, E.k);
+  // registros
+  const nm = S.isa === 'rv' ? (i => `x${i}`) : S.isa === 'mips' ? (i => MNM[i]) : (i => i === 13 ? 'sp' : i === 14 ? 'lr' : i === 15 ? 'pc' : 'r' + i);
+  const alias = S.isa === 'rv' ? (i => ABI[i]) : () => '';
+  const vars = {}; for (const [v, r] of Object.entries(S.res.cg.vars)) { const ri = r[0] === 'v' ? +r.slice(1) : -1; if (ri < 0) continue; const reg = S.isa === 'rv' ? CORE.RV_V[ri] : S.isa === 'mips' ? [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 2, 3][ri] : 4 + ri; vars[reg] = v; }
+  const cnt = S.isa === 'arm' ? 16 : 32, pcv = cur ? cur.pc : d.tr.length ? d.tr[n - 1].pc : 0;
+  let h = '';
+  for (let i = 0; i < cnt; i++) {
+    const v = S.isa === 'arm' && i === 15 ? pcv : st.R[i];
+    const ch = st.last && st.last.r && st.last.r[0] === i;
+    h += `<div class="${ch ? 'ch' : v === 0 ? 'z' : ''}"><span>${nm(i)}${vars[i] ? ` <em>${esc(vars[i])}</em>` : alias(i) && !vars[i] ? ` <em style="color:#94a3b8;font-weight:500">${alias(i)}</em>` : ''}</span><span>${S.isa === 'arm' && (i === 13 || i === 15) ? '0x' + (v >>> 0).toString(16) : v}</span></div>`;
+  }
+  if (S.isa !== 'arm') h += `<div><span>pc</span><span>0x${(pcv >>> 0).toString(16)}</span></div>`;
+  $('eReg').innerHTML = h; $('eRegN').textContent = st.last && st.last.r ? `último cambio: ${nm(st.last.r[0])} ← ${st.last.r[1]}` : '';
+  $('eFlg').innerHTML = S.isa === 'arm' ? ['N', 'Z', 'C', 'V'].map((f, i) => `<span class="${st.f[i] ? 'on' : ''}">${f}=${st.f[i] ? 1 : 0}</span>`).join('') : '';
+  // memoria
+  const arrs = Object.entries(S.res.cg.arrays);
+  const lbl = a => { if (a === 0) return 'return'; for (const [n2, x] of arrs) if (a >= x.base && a < x.base + 4 * x.n) return `${n2}[${(a - x.base) / 4}]`; return ''; };
+  const keys = [...new Set([...st.M.keys(), ...arrs.flatMap(([, x]) => Array.from({ length: x.n }, (_, k) => x.base + 4 * k))])].sort((a, b) => a - b);
+  $('eMem').innerHTML = keys.map(a => `<div class="${st.last && st.last.m && st.last.m[0] === a ? 'ch' : ''}"><span>[${a}] <em>${esc(lbl(a))}</em></span><span>${st.M.get(a) || 0}</span></div>`).join('') || '<div class="z"><span>sin escrituras aún</span></div>';
+  $('eMemN').textContent = S.isa === 'arm' ? 'dirección = sp + desplazamiento (sp = 0x20000000)' : 'direcciones en bytes desde 0';
+  // consola
+  const ref = S.vf && S.vf.ref; const out = st.M.get(0);
+  let c = `<span class="m">▶ ${esc(ISA_NAME[S.isa])}: ${d.L.length} instrucciones cargadas en memoria</span>\n`;
+  if (d.err) c += `<span class="rr">✗ ${esc(d.err)}</span>\n`;
+  if (E.k > 0 && !done) c += `<span class="m">… ejecutando: ${E.k} instrucciones</span>\n`;
+  if (done && d.r) {
+    c += d.r.halted ? `${out == null ? 0 : out}\n<span class="m">-- programa terminado: ${n} instrucciones ejecutadas --</span>\n` : `<span class="rr">✗ no terminó en ${n} instrucciones</span>\n`;
+    if (ref && ref.ret != null) c += out === ref.ret ? `<span class="g">✓ igual al intérprete de C (return = ${ref.ret})</span>` : `<span class="rr">✗ el intérprete de C da ${ref.ret}</span>`;
+  }
+  $('eCon').innerHTML = c;
+  $('eSt').innerHTML = done ? (d.r && d.r.halted ? '<span class="bd y" style="font-size:12px;padding:2px 9px;border-radius:999px;font-weight:700">terminado</span>' : '') : E.timer ? '<span class="bd r" style="font-size:12px;padding:2px 9px;border-radius:999px;font-weight:700">ejecutando…</span>' : '';
+}
+function emStop() { if (E.timer) { clearInterval(E.timer); E.timer = null; } $('eRun').textContent = 'Ejecutar'; $('eRun').classList.remove('p'); }
+function emRun() {
+  const d = emData(); if (!d || !d.tr.length) return; if (E.timer) return emStop();
+  if (E.k >= d.tr.length) E.k = 0;
+  $('eRun').textContent = 'Pausa'; $('eRun').classList.add('p');
+  const sp = +$('eSpd').value, per = sp > 30 ? 8 : sp > 20 ? 3 : 1;
+  E.timer = setInterval(() => {
+    for (let j = 0; j < per; j++) {
+      if (E.k >= d.tr.length) { emStop(); break; }
+      E.k++;
+      const nx = d.tr[E.k]; if (nx && E.brk.has(nx.pc >>> 2)) { emStop(); break; }
+    }
+    emRender();
+  }, Math.max(16, 900 / sp));
+}
+$('eRun').onclick = emRun;
+$('eNext').onclick = () => { emStop(); E.k++; emRender(); };
+$('ePrev').onclick = () => { emStop(); E.k--; emRender(); };
+$('eRst').onclick = () => { emStop(); E.k = 0; emRender(); };
+$('eEnd').onclick = () => { emStop(); const d = emData(); if (d) E.k = d.tr.length; emRender(); };
+$('eSpd').addEventListener('input', () => { if (E.timer) { emStop(); emRun(); } });
+$('emL').addEventListener('click', e => { const r = e.target.closest('.r'); if (!r) return; const i = +r.dataset.i; if (E.brk.has(i)) E.brk.delete(i); else E.brk.add(i); emRender(); });
+document.addEventListener('keydown', e => { if ($('vE').hidden || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return; if (e.key === 'ArrowRight') $('eNext').onclick(); else if (e.key === 'ArrowLeft') $('ePrev').onclick(); });
+
+// ---------- Ventanas emergentes ----------
+let lastFocus = null;
+function openDlg(id) { lastFocus = document.activeElement; $(id).hidden = false; const b = $(id).querySelector('.pri,button'); if (b) b.focus(); }
+function closeDlg(id) { $(id).hidden = true; clearInterval(MAN.t); clearInterval(TOOL.t); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+document.querySelectorAll('.ov').forEach(o => { o.addEventListener('click', e => { if (e.target === o || e.target.closest('[data-close]')) closeDlg(o.id); }); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') ['wel', 'hlp'].forEach(id => { if (!$(id).hidden) closeDlg(id); }); });
+const CUR = '<svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 1l13 7-6 1.5L6 16z" fill="#0f172a" stroke="#fff" stroke-width="1.2"/></svg>';
+// limitaciones
+const LIMS = [
+  ['Solo int de 32 bits', 'sin float, double, char ni punteros', 'float r = 2.5;', 'usa enteros: int r = 5;'],
+  ['Una sola función: main', 'no hay JAL/JALR para llamar funciones', 'int doble(int x) {…}', 'escribe todo dentro de main'],
+  ['Sin bibliotecas', 'ni printf, ni abs, ni #include', 'printf("%d", x);', 'el resultado va en return (mem[0])'],
+  ['if, while y for', 'sin switch, do-while, goto ni ?:', 'switch (a) { … }', 'usa if / else if'],
+  ['Arreglos de 1 dimensión', 'hasta 64 elementos, índice entero', 'int m[2][2];', 'int v[4];  v[i] = …'],
+  ['Constantes de 12 bits', '−2048 a 2047 en una instrucción', 'int n = 5000;', 'funciona, pero se arma con addi + slli'],
+  ['* / % por software', 'no hay MUL/DIV: se usan ciclos', 'int q = a / b;', 'funciona, pero tarda ~300 ciclos'],
+  ['Saltos: solo beq y bne', 'el hardware no tiene blt/bge', 'if (a < b)', 'se traduce a slt + beq/bne'],
+  ['Memoria de 256 palabras', 'arreglos desde la dirección 16', '256 enteros en total', 'mem[0] guarda el return'],
+  ['MIPS y ARM didácticos', 'se ejecuta la versión RISC-V', 'el TOP_1 solo es RISC-V', 'MIPS/ARM se verifican en emulador']];
+$('lims').innerHTML = LIMS.map(([a, b, c, d]) => `<button class="lim" aria-expanded="false"><span class="t">${esc(a)}<i aria-hidden="true">+</i></span><span class="d">${esc(b)}</span><span class="xw"><span class="xi"><span class="ex"><code>${esc(c)}</code><em>→ ${esc(d)}</em></span></span></span></button>`).join('');
+$('lims').addEventListener('click', e => { const b = e.target.closest('.lim'); if (b) b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') !== 'true'); });
+// manual rápido
+const MAN = { i: 0, t: null, steps: [
+  ['Escribe o carga código C', 'en el editor o con un ejemplo', 'main.c', () => `<div class="typ">int s = a + b;  return s * 2;</div><div style="margin-top:14px;display:flex;gap:8px"><span class="pill" style="background:#fff;color:var(--ink);border:1px solid var(--ln2)">Ejemplos</span><span class="pill clk" style="background:#16a34a">Fibonacci</span></div><div class="ok1" style="margin-top:14px">✓ Código aceptado · 12 instrucciones</div><span class="cur" style="--tx:110px;--ty:44px">${CUR}</span>`],
+  ['Revisa la salida', 'ensamblador, hex y verificación', 'Ensamblador · Hex · Verificación', () => `<div>${['addi x19, x0, 0', 'addi x20, x0, 1', 'slti x5, x21, 10', 'beq  x5, x0, fin'].map((l, k) => `<div style="opacity:0;animation:popin .3s ${0.2 + k * 0.35}s forwards">${l}</div>`).join('')}</div><div class="ok1" style="margin-top:12px;animation-delay:1.8s">✓ RISC-V · MIPS · ARM coinciden con C</div>`],
+  ['Descarga los archivos', 'VHDL y archivos para emulador', 'Descargas', () => `<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start"><span class="pill" style="background:#fff;color:var(--ink);border:1px solid var(--ln2)">Descargar este .vhd</span><span class="pill clk">Descargar todo (.zip)</span></div><div class="ok1" style="margin-top:14px">📦 compilado_rv.zip · 8 archivos</div><span class="cur" style="--tx:90px;--ty:40px">${CUR}</span>`],
+  ['Mira el camino de datos', 'el pipeline ciclo a ciclo', 'Camino de datos', () => { const S5 = [['IF', '#64748b'], ['ID', '#4f46e5'], ['EX', '#0891b2'], ['MEM', '#d97706'], ['WB', '#059669']]; let h = '<div class="mini">'; ['addi x5, x0, 4', 'sw x5, 16(x0)', 'lw x6, 16(x0)', 'add x7, x6, x5'].forEach((n, r) => { h += `<b style="font:500 11px var(--mono)">${n}</b>`; for (let c = 0; c < 7; c++) { const k = c - r - (r === 3 && c >= 4 ? 1 : 0); const st = r === 3 && c === 4 ? ['ID*', '#dc2626'] : S5[k]; h += st && k >= 0 && k < 5 || (r === 3 && c === 4) ? `<span style="background:${st[1]};animation-delay:${(c * 0.25 + r * 0.05).toFixed(2)}s">${st[0]}</span>` : '<i></i>'; } }); return h + '</div><p style="font:12.5px Manrope,system-ui,sans-serif;color:var(--mut);margin:12px 0 0">ID* = stall: el add espera el dato del lw.</p>'; }]] };
+$('mSteps').innerHTML = MAN.steps.map(([a, b], k) => `<button data-k="${k}" aria-pressed="false"><i>${k + 1}</i><span>${esc(a)}<small>${esc(b)}</small><div class="bar"><u></u></div></span></button>`).join('');
+function manShow(k, auto) {
+  MAN.i = k; const st = MAN.steps[k];
+  $('mSteps').querySelectorAll('button').forEach((b, j) => { b.setAttribute('aria-pressed', j === k); const u = b.querySelector('u'); u.style.transition = 'none'; u.style.width = j < k ? '100%' : '0'; if (j === k && auto) requestAnimationFrame(() => requestAnimationFrame(() => { u.style.transition = 'width 3.8s linear'; u.style.width = '100%'; })); });
+  $('mTitle').textContent = st[2]; $('mScr').innerHTML = st[3]();
+}
+function manPlay() { clearInterval(MAN.t); manShow(MAN.i, true); MAN.t = setInterval(() => manShow((MAN.i + 1) % MAN.steps.length, true), 4000); }
+$('mSteps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; clearInterval(MAN.t); manShow(+b.dataset.k, false); });
+// páginas de la bienvenida
+let WP = 0; const wPages = $('wel').querySelectorAll('.pg');
+function wGo(p) {
+  WP = Math.max(0, Math.min(wPages.length - 1, p));
+  wPages.forEach((x, k) => x.classList.toggle('on', k === WP)); $('wDots').querySelectorAll('i').forEach((x, k) => x.classList.toggle('on', k === WP));
+  $('wPrev').style.visibility = WP ? 'visible' : 'hidden'; $('wNext').textContent = WP === wPages.length - 1 ? 'Empezar' : 'Siguiente';
+  clearInterval(MAN.t); if (WP === 2) { MAN.i = 0; manPlay(); }
+}
+$('wNext').onclick = () => { if (WP === wPages.length - 1) return closeWel(); wGo(WP + 1); };
+$('wPrev').onclick = () => wGo(WP - 1);
+function closeWel() { try { if ($('wNo').checked) localStorage.setItem('c2vhdl_bienv', '1'); } catch (e) {} closeDlg('wel'); }
+$('wel').querySelector('[data-close]').addEventListener('click', () => { try { if ($('wNo').checked) localStorage.setItem('c2vhdl_bienv', '1'); } catch (e) {} });
+$('wTry').onclick = () => { closeWel(); location.hash = '#compilador'; loadCode(OKX[0][2]); };
+$('wHelp').onclick = () => { closeWel(); openHelp(); };
+// ayuda: herramientas
+const TOOL = { k: 0, i: 0, t: null, list: [
+  ['En esta página (recomendado)', 'Emulador integrado', [
+    ['Compila tu código', 'En la vista 1, escribe o carga un ejemplo hasta ver “Código aceptado”.', ['1 Código y VHDL', 'Código aceptado']],
+    ['Elige la arquitectura', 'Arriba a la derecha: RISC-V, MIPS o ARM.', ['RISC-V', 'MIPS', 'ARM']],
+    ['Abre el emulador', 'Pestaña 3 o el botón del panel de ensamblador.', ['3 Emulador', '▶ Ejecutar en el emulador']],
+    ['Ejecuta', '“Ejecutar” corre todo; ▶ avanza una instrucción; toca el margen de una línea para poner un punto de ruptura.', ['▶ un paso', 'Ejecutar', '⏭ hasta el final']],
+    ['Lee el resultado', 'La consola muestra el return y si coincide con el intérprete de C.', ['Consola', '34', '✓ igual al intérprete de C']]]],
+  ['Active-HDL', 'Active-HDL · TOP_1', [
+    ['Descarga el .zip', 'Botón “Descargar todo (.zip)” con RISC-V seleccionado.', ['Descargar todo (.zip)']],
+    ['Reemplaza la ROM', 'Copia memoria_de_programa.vhd sobre src/memoria_de_programa.vhd del proyecto.', ['Design Browser', 'src', 'memoria_de_programa.vhd']],
+    ['Agrega el testbench', 'Añade tb_TOP_1.vhd al diseño.', ['Design', 'Add Files to Design…', 'tb_TOP_1.vhd']],
+    ['Activa VHDL 2008', 'El testbench usa external names.', ['Design', 'Settings', 'Compilation', 'VHDL', 'Standard: VHDL 2008']],
+    ['Compila y simula', 'Compile All, elige tb_TOP_1 como top y corre los ciclos que indica el archivo.', ['Compile All', 'Set as Top-Level: tb_TOP_1', 'Run']],
+    ['Revisa la consola', 'Cada sw aparece como “SW mem[…] <= …” y al final “OK: return = …”.', ['Console', 'OK: return = 34']]]],
+  ['MARS (MIPS)', 'MARS 4.5', [
+    ['Descarga el archivo', 'Selecciona MIPS → Ensamblador → “archivo para emulador” → Descargar.', ['programa_mips_MARS.asm']],
+    ['Configura la memoria', 'El programa usa direcciones desde 0.', ['Settings', 'Memory Configuration', 'Compact, Data at Address 0', 'Apply and Close']],
+    ['Abre y ensambla', 'Abre el .asm y presiona ensamblar.', ['File', 'Open…', 'Run', 'Assemble (F3)']],
+    ['Ejecuta', 'Corre todo; el programa termina con syscall 10.', ['Run', 'Go (F5)']],
+    ['Compara el resultado', 'La consola imprime mem[0]: debe ser igual al return de la página.', ['Run I/O', '34', '-- program is finished running --']]]],
+  ['RARS (RISC-V)', 'RARS 1.6', [
+    ['Descarga el archivo', 'Selecciona RISC-V → “archivo para emulador” → Descargar.', ['programa_rv_RARS.s']],
+    ['Configura la memoria', 'Igual que en MARS: datos desde la dirección 0.', ['Settings', 'Memory Configuration', 'Compact, Data at Address 0']],
+    ['Ensambla y ejecuta', 'Abre el archivo, ensambla y corre.', ['File', 'Open…', 'Run', 'Assemble', 'Go']],
+    ['Compara el resultado', 'La consola imprime el valor de return.', ['Run I/O', '34']]]],
+  ['QEMU (ARM)', 'Terminal · QEMU Cortex-M3', [
+    ['Descarga el archivo', 'Selecciona ARM → “archivo para emulador” → Descargar.', ['programa_arm_QEMU.s']],
+    ['Ensambla y enlaza', 'Con el GNU Arm Embedded Toolchain.', ['arm-none-eabi-as -mcpu=cortex-m3 -mthumb', 'arm-none-eabi-ld -Ttext=0x0 -Tbss=0x20000000']],
+    ['Arranca QEMU', 'Placa lm3s6965evb (Cortex-M3), esperando al depurador.', ['qemu-system-arm -M lm3s6965evb', '-nographic -kernel programa.elf -S -s']],
+    ['Lee el resultado con GDB', 'Conecta, continúa, detén con Ctrl+C en “fin” y lee mem[0].', ['target remote :1234', 'continue', 'x/1dw 0x20000000']]]]] };
+$('tools').innerHTML = TOOL.list.map((t, k) => `<button data-k="${k}" aria-pressed="${k === 0}">${esc(t[0])}</button>`).join('');
+function toolRender() {
+  const t = TOOL.list[TOOL.k];
+  $('tools').querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', j === TOOL.k));
+  $('tSteps').innerHTML = t[2].map(([a, b], j) => `<button data-i="${j}" aria-pressed="false"><i>${j + 1}</i><span>${esc(a)}<small>${esc(b)}</small><div class="bar"><u></u></div></span></button>`).join('');
+  $('tTitle').textContent = t[1]; toolShow(0, true);
+}
+function toolShow(i, auto) {
+  TOOL.i = i; const st = TOOL.list[TOOL.k][2][i];
+  $('tSteps').querySelectorAll('button').forEach((b, j) => { b.setAttribute('aria-pressed', j === i); const u = b.querySelector('u'); u.style.transition = 'none'; u.style.width = j < i ? '100%' : '0'; if (j === i && auto) requestAnimationFrame(() => requestAnimationFrame(() => { u.style.transition = 'width 3.3s linear'; u.style.width = '100%'; })); });
+  const p = st[2].map((x, j) => `${j ? `<em style="animation-delay:${j * 0.45 - 0.2}s">›</em>` : ''}<span class="${j === st[2].length - 1 ? 'last' : ''}" style="animation-delay:${j * 0.45}s">${esc(x)}</span>`).join('');
+  $('tScr').innerHTML = `<div style="font:700 15px Manrope,system-ui,sans-serif;margin-bottom:4px">Paso ${i + 1}: ${esc(st[0])}</div><div style="font:13.5px Manrope,system-ui,sans-serif;color:var(--mut)">${esc(st[1])}</div><div class="path">${p}</div><span class="cur" style="--tx:${60 + st[2].length * 40}px;--ty:92px">${CUR}</span>`;
+  clearInterval(TOOL.t);
+  if (auto) TOOL.t = setInterval(() => { const n = TOOL.list[TOOL.k][2].length; if (TOOL.i + 1 >= n) { clearInterval(TOOL.t); return; } toolShow(TOOL.i + 1, false); keepAuto(); }, 3500);
+}
+function keepAuto() { const b = $('tSteps').querySelectorAll('button')[TOOL.i]; if (!b) return; const u = b.querySelector('u'); requestAnimationFrame(() => requestAnimationFrame(() => { u.style.transition = 'width 3.3s linear'; u.style.width = '100%'; })); }
+$('tools').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; TOOL.k = +b.dataset.k; toolRender(); });
+$('tSteps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; clearInterval(TOOL.t); toolShow(+b.dataset.i, false); });
+// ayuda: quiz de restricciones
+const QZ = [
+  ['int a = 5; int b = a * 7; return b;', 'La multiplicación se resuelve con corrimientos y sumas.'],
+  ['float x = 1.5; return 0;', ''], ['int v[3] = {1, 2, 3}; return v[1] + v[2];', ''], ['int x = abs(-4); return x;', ''],
+  ['int i = 0; do { i++; } while (i < 3); return i;', ''], ['int a = 9; if (a > 5) { a = a - 5; } else { a = 0; } return a;', ''],
+  ['int n = 100000; return n >> 2;', 'La constante grande se arma con varias instrucciones.'], ['int a = 3; int b = a > 2 ? 1 : 0; return b;', '']];
+const QS = { ans: {} };
+function quizRender() {
+  $('quiz').innerHTML = QZ.map(([c], k) => `<div class="qz" data-k="${k}"><pre>int main() { ${esc(c)} }</pre><div class="bt"><button data-v="1">✓ Se acepta</button><button data-v="0">✗ Se rechaza</button></div><div class="rs-w"></div></div>`).join('');
+  $('qScore').textContent = '';
+}
+function runSnippet(body) { const src = `int main() { ${body} }`; try { const r = CORE.compile(src); const v = CORE.verify(src, r); return { ok: true, msg: `Se acepta: ${r.rv.ins.length} instrucciones RISC-V${v.ref && v.ref.ret != null ? `, return = ${v.ref.ret}` : ''}.` }; } catch (e) { return { ok: false, msg: e.message }; } }
+$('quiz').addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]'); if (!b) return; const card = b.closest('.qz'), k = +card.dataset.k;
+  const r = runSnippet(QZ[k][0]), guess = b.dataset.v === '1', hit = guess === r.ok; QS.ans[k] = hit;
+  card.querySelectorAll('button').forEach(x => x.disabled = true);
+  card.querySelector('.rs-w').innerHTML = `<div class="rs msg ${hit ? 'ok' : 'e'}"><b>${hit ? '¡Correcto!' : 'No exactamente.'}</b> ${esc(r.msg)}${QZ[k][1] ? ' ' + esc(QZ[k][1]) : ''}</div>`;
+  const n = Object.keys(QS.ans).length; $('qScore').textContent = `${Object.values(QS.ans).filter(Boolean).length} de ${n} correctas`;
+});
+$('tryGo').onclick = () => { const r = runSnippet($('tryIn').value); $('tryOut').innerHTML = `<div class="rs msg ${r.ok ? 'ok' : 'e'}" style="margin-top:10px"><b>${r.ok ? 'Funciona.' : 'No funciona:'}</b> ${esc(r.msg)}</div>`; };
+$('tryIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('tryGo').onclick(); });
+$('tryOpen').onclick = () => { closeDlg('hlp'); location.hash = '#compilador'; loadCode(`int main() { ${$('tryIn').value} }`); };
+// ayuda: archivos de la descarga
+const FILES = [
+  ['compilado_rv.zip', '', 'El archivo que entrega “Descargar todo”. Descomprímelo en una carpeta de trabajo.'],
+  ['├─ memoria_de_programa.vhd', 'Active-HDL', 'La ROM con tu programa. Reemplaza src/memoria_de_programa.vhd del proyecto segmentado; la entidad y los puertos son los mismos.'],
+  ['├─ tb_TOP_1.vhd', 'Active-HDL', 'Testbench: reloj de 10 ns, reset de 22 ns, monitor de escrituras en memoria y un assert final con el return esperado. Compílalo con VHDL 2008.'],
+  ['├─ main.c', 'Referencia', 'Tu código C tal como lo compilaste, para anexarlo al reporte.'],
+  ['├─ programa_rv.s', 'Reporte', 'El listado de ensamblador con etiquetas, igual al de la página.'],
+  ['├─ programa_rv_hex.txt', 'Reporte', 'Dirección, hexadecimal, campos en binario y ensamblador de cada instrucción.'],
+  ['└─ emuladores/', '', 'Archivos con los encabezados que cada emulador necesita.'],
+  ['    ├─ programa_rv_RARS.s', 'RARS', 'RISC-V para RARS: secciones .data/.text, main global, imprime mem[0] y sale con ecall 10.'],
+  ['    ├─ programa_mips_MARS.asm', 'MARS', 'MIPS para MARS: .data/.text, main global, ranuras de retardo con nop, imprime mem[0] y sale con syscall 10.'],
+  ['    └─ programa_arm_QEMU.s', 'QEMU', 'ARM Thumb-2 para Cortex-M3: .syntax unified, tabla de vectores, sp apuntando a la memoria de datos e instrucciones para ensamblar con arm-none-eabi.']];
+$('fTree').innerHTML = FILES.map(([n], k) => `<div data-k="${k}" style="animation-delay:${k * 0.07}s">${esc(n)}</div>`).join('');
+function fShow(k) { $('fTree').querySelectorAll('div').forEach((d, j) => d.classList.toggle('on', j === k)); const f = FILES[k]; $('fTitle').textContent = f[0].replace(/[├└─│ ]/g, ''); $('fInfo').innerHTML = `${f[1] ? `<span class="pill" style="margin-bottom:10px">${esc(f[1])}</span>` : ''}<p style="margin:0;animation:slide .3s">${esc(f[2])}</p>`; }
+$('fTree').addEventListener('click', e => { const d = e.target.closest('div[data-k]'); if (d) fShow(+d.dataset.k); });
+// pestañas
+$('hTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const t = +b.dataset.t; $('hTabs').querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', x === b)); [0, 1, 2].forEach(k => $('hT' + k).classList.toggle('on', k === t)); clearInterval(TOOL.t); if (t === 0) toolRender(); });
+function openHelp() { openDlg('hlp'); QS.ans = {}; quizRender(); fShow(1); toolRender(); }
+$('helpBtn').onclick = openHelp;
+$('hWel').onclick = () => { closeDlg('hlp'); openWel(); };
+function openWel() { openDlg('wel'); wGo(0); }
+let seen = false; try { seen = localStorage.getItem('c2vhdl_bienv') === '1'; } catch (e) {}
+compile(); route();
+if (!seen) openWel();
+
+}
+</script>
+</body>
+</html>
